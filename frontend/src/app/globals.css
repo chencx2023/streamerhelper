@@ -5,40 +5,42 @@
 @layer base {
   :root {
     color-scheme: light;
-    --background: 40 24% 96.5%;
-    --foreground: 24 14% 11%;
+    /* 度加 AI 风格：轻盈通透白瓷质感 */
+    --background: 220 22% 97.5%;
+    --foreground: 222 26% 12%;
     --card: 0 0% 100%;
-    --card-foreground: 24 14% 11%;
-    --primary: 12 66% 48%;
+    --card-foreground: 222 26% 12%;
+    --primary: 243 75% 58%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 38 18% 93%;
-    --secondary-foreground: 24 14% 20%;
-    --muted: 38 16% 91.5%;
-    --muted-foreground: 28 8% 43%;
-    --accent: 36 22% 90%;
-    --accent-foreground: 24 14% 12%;
-    --border: 35 16% 87%;
-    --input: 35 14% 83%;
-    --ring: 12 66% 48%;
+    --secondary: 220 18% 93.5%;
+    --secondary-foreground: 222 22% 22%;
+    --muted: 220 16% 94%;
+    --muted-foreground: 220 12% 46%;
+    --accent: 238 45% 95%;
+    --accent-foreground: 243 65% 48%;
+    --border: 220 16% 89.5%;
+    --input: 220 16% 86%;
+    --ring: 243 75% 58%;
   }
 
   .dark {
     color-scheme: dark;
-    --background: 24 10% 8%;
-    --foreground: 38 20% 94%;
-    --card: 24 10% 11.5%;
-    --card-foreground: 38 20% 94%;
-    --primary: 12 76% 58%;
+    /* 小云雀 AI 风格：深邃暗黑工作室质感 */
+    --background: 228 16% 6.5%;
+    --foreground: 220 20% 94%;
+    --card: 228 15% 10%;
+    --card-foreground: 220 20% 94%;
+    --primary: 245 84% 68%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 26 10% 16%;
-    --secondary-foreground: 38 18% 90%;
-    --muted: 26 9% 15%;
-    --muted-foreground: 30 10% 62%;
-    --accent: 26 10% 19.5%;
-    --accent-foreground: 38 20% 96%;
-    --border: 26 9% 21%;
-    --input: 26 9% 25%;
-    --ring: 12 76% 58%;
+    --secondary: 228 14% 14.5%;
+    --secondary-foreground: 220 18% 88%;
+    --muted: 228 14% 13.5%;
+    --muted-foreground: 220 11% 58%;
+    --accent: 245 35% 18%;
+    --accent-foreground: 245 90% 80%;
+    --border: 228 13% 18.5%;
+    --input: 228 13% 22%;
+    --ring: 245 84% 68%;
   }
 
   html {
@@ -54,15 +56,15 @@
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     background-image:
-      radial-gradient(960px 420px at 14% -8%, hsl(var(--primary) / 0.055), transparent 62%),
-      radial-gradient(720px 360px at 88% -12%, hsl(36 60% 55% / 0.05), transparent 60%);
+      radial-gradient(900px 440px at 50% -10%, hsl(var(--primary) / 0.055), transparent 65%),
+      radial-gradient(640px 360px at 88% 0%, hsl(200 85% 60% / 0.045), transparent 62%);
     background-attachment: fixed;
   }
 
   .dark body {
     background-image:
-      radial-gradient(960px 420px at 14% -8%, hsl(var(--primary) / 0.09), transparent 62%),
-      radial-gradient(720px 360px at 88% -12%, hsl(32 40% 40% / 0.06), transparent 60%);
+      radial-gradient(960px 480px at 50% -12%, hsl(var(--primary) / 0.13), transparent 65%),
+      radial-gradient(680px 380px at 90% 4%, hsl(215 70% 50% / 0.07), transparent 60%);
   }
 
   input[type="range"] {
@@ -91,7 +93,7 @@
 @keyframes ks-fade-up {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -106,13 +108,13 @@
   }
   50% {
     opacity: 0.45;
-    transform: scale(0.85);
+    transform: scale(0.84);
   }
 }
 
 @layer components {
   .ks-animate-in {
-    animation: ks-fade-up 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: ks-fade-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .ks-pulse-dot {
@@ -120,47 +122,81 @@
   }
 
   .ks-card {
-    @apply rounded-xl border border-border/90 bg-card text-card-foreground;
+    @apply rounded-2xl border border-border/80 bg-card text-card-foreground;
     box-shadow:
-      0 1px 2px rgba(28, 25, 23, 0.035),
-      0 6px 20px -10px rgba(28, 25, 23, 0.06);
+      0 1px 2px rgba(15, 23, 42, 0.03),
+      0 8px 24px -14px rgba(15, 23, 42, 0.07);
   }
 
   .dark .ks-card {
     box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.35),
-      0 10px 26px -14px rgba(0, 0, 0, 0.55);
+      0 1px 2px rgba(0, 0, 0, 0.4),
+      0 12px 32px -16px rgba(0, 0, 0, 0.65);
   }
 
   .ks-card-interactive {
-    @apply ks-card transition-all duration-200 hover:-translate-y-0.5 hover:border-foreground/20;
+    @apply ks-card transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/35;
   }
 
   .ks-card-interactive:hover {
     box-shadow:
-      0 4px 12px rgba(28, 25, 23, 0.055),
-      0 14px 28px -12px rgba(28, 25, 23, 0.09);
+      0 6px 18px -6px rgba(15, 23, 42, 0.08),
+      0 16px 32px -14px hsl(var(--primary) / 0.14);
+  }
+
+  .dark .ks-card-interactive:hover {
+    box-shadow:
+      0 8px 24px -8px rgba(0, 0, 0, 0.65),
+      0 0 0 1px hsl(var(--primary) / 0.25);
+  }
+
+  .ks-composer-shell {
+    @apply rounded-[24px] border border-border/90 bg-card/95 backdrop-blur-xl transition-all duration-200;
+    box-shadow:
+      0 4px 12px -2px rgba(15, 23, 42, 0.045),
+      0 20px 44px -18px rgba(79, 70, 229, 0.12);
+  }
+
+  .ks-composer-shell:focus-within {
+    @apply border-primary/50;
+    box-shadow:
+      0 6px 20px -4px rgba(79, 70, 229, 0.12),
+      0 0 0 3px hsl(var(--primary) / 0.11);
+  }
+
+  .dark .ks-composer-shell {
+    @apply bg-[#141720]/95 border-white/[0.09];
+    box-shadow:
+      0 8px 28px -8px rgba(0, 0, 0, 0.72),
+      0 0 40px -18px hsl(var(--primary) / 0.22);
+  }
+
+  .dark .ks-composer-shell:focus-within {
+    @apply border-primary/60;
+    box-shadow:
+      0 10px 32px -8px rgba(0, 0, 0, 0.8),
+      0 0 0 3px hsl(var(--primary) / 0.18);
   }
 
   .ks-surface-subtle {
-    @apply rounded-lg border border-border/70 bg-secondary/45;
+    @apply rounded-xl border border-border/70 bg-secondary/45;
   }
 
   .ks-btn {
-    @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985];
+    @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.985];
   }
 
   .ks-btn-primary {
     @apply ks-btn bg-primary text-primary-foreground shadow-sm hover:brightness-105;
-    box-shadow: 0 1px 2px hsl(var(--primary) / 0.25), 0 4px 12px -4px hsl(var(--primary) / 0.35);
+    box-shadow: 0 2px 6px hsl(var(--primary) / 0.28), 0 8px 18px -8px hsl(var(--primary) / 0.45);
   }
 
   .ks-btn-soft {
-    @apply ks-btn bg-primary/[0.07] text-primary border border-primary/30 hover:bg-primary hover:text-primary-foreground hover:border-primary;
+    @apply ks-btn bg-primary/[0.08] text-primary border border-primary/25 hover:bg-primary hover:text-primary-foreground hover:border-primary;
   }
 
   .ks-btn-secondary {
-    @apply ks-btn bg-card text-foreground border border-border hover:bg-secondary/80 hover:border-foreground/20 shadow-[0_1px_1px_rgba(0,0,0,0.03)];
+    @apply ks-btn bg-card text-foreground border border-border hover:bg-secondary/80 hover:border-foreground/20;
   }
 
   .ks-btn-ghost {
@@ -168,7 +204,7 @@
   }
 
   .ks-input {
-    @apply w-full rounded-lg border border-input bg-background/70 px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/75 transition-colors focus:bg-card focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-ring/20;
+    @apply w-full rounded-xl border border-input bg-background/75 px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/75 transition-colors focus:bg-card focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-ring/20;
   }
 
   .ks-badge {
@@ -176,7 +212,7 @@
   }
 
   .ks-section-title {
-    @apply text-xl font-semibold tracking-tight text-foreground;
+    @apply text-lg font-semibold tracking-tight text-foreground;
   }
 
   .ks-section-desc {
@@ -198,4 +234,93 @@
   .ks-tab-idle {
     @apply ks-tab text-muted-foreground hover:text-foreground hover:bg-card/50;
   }
+
+  .ks-no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ks-no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+/* ============================================================================
+ * React Flow Infinite Canvas Theme & AI Collaboration Glow (Kling / Xiaoyunque)
+ * ============================================================================ */
+
+@keyframes ks-node-ai-glow {
+  0% {
+    box-shadow:
+      0 0 0 0 hsl(var(--primary) / 0.55),
+      0 14px 36px -10px hsl(var(--primary) / 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 8px hsl(var(--primary) / 0.16),
+      0 18px 42px -10px hsl(var(--primary) / 0.52);
+  }
+  100% {
+    box-shadow:
+      0 0 0 2px hsl(var(--primary) / 0.25),
+      0 10px 26px -12px hsl(var(--primary) / 0.25);
+  }
+}
+
+.ks-node-ai-highlight {
+  animation: ks-node-ai-glow 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ks-reactflow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: hsl(var(--muted-foreground) / 0.42);
+  --xy-edge-stroke-selected: hsl(var(--primary));
+  --xy-connectionline-stroke: hsl(var(--primary));
+  --xy-minimap-background-color: hsl(var(--card) / 0.92);
+  --xy-minimap-mask-background-color: hsl(var(--background) / 0.65);
+  --xy-attribution-background-color: transparent;
+}
+
+.dark .ks-reactflow {
+  --xy-edge-stroke: hsl(220 14% 44%);
+  --xy-minimap-background-color: rgba(16, 18, 26, 0.92);
+  --xy-minimap-mask-background-color: rgba(8, 9, 14, 0.7);
+}
+
+.ks-reactflow .react-flow__node {
+  cursor: grab;
+}
+
+.ks-reactflow .react-flow__node:active {
+  cursor: grabbing;
+}
+
+.ks-reactflow .react-flow__handle {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  border: 2px solid hsl(var(--card));
+  background: hsl(var(--primary) / 0.78);
+  transition: transform 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ks-reactflow .react-flow__handle:hover {
+  transform: scale(1.28);
+  background: hsl(var(--primary));
+  box-shadow: 0 0 0 4px hsl(var(--primary) / 0.22);
+}
+
+.ks-reactflow .react-flow__minimap {
+  border-radius: 14px;
+  border: 1px solid hsl(var(--border) / 0.85);
+  overflow: hidden;
+  box-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.22);
+}
+
+.dark .ks-reactflow .react-flow__minimap {
+  box-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.75);
+}
+
+.ks-reactflow .react-flow__attribution {
+  display: none;
 }

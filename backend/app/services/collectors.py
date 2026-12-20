@@ -302,6 +302,13 @@ class NormalizedSignalItem:
     raw_id: str
     raw_title: str
     raw_excerpt: str = ""
+    cover_url: str = ""
+    hot_comments: list[dict[str, Any]] = field(default_factory=list)
+    summary_one_liner: str = ""
+    low_follower_hit: bool = False
+    engagement_ratio: float | None = None
+    category_tag: str = ""
+    angles: list[dict[str, str]] = field(default_factory=list)
     canonical_url: str = ""
     author_id: str = ""
     published_at: datetime | None = None
@@ -316,6 +323,196 @@ class NormalizedSignalItem:
     license_scope: str = "public_reference"
     is_example: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+_GOSSIP_KEYWORDS = (
+    "恋情",
+    "官宣结婚",
+    "离婚",
+    "出轨",
+    "塌房",
+    "红毯",
+    "造型",
+    "生图",
+    "路透",
+    "粉丝互撕",
+    "工作室声明",
+    "综艺预告",
+    "新剧开机",
+    "热播剧",
+    "绯闻",
+    "狗仔",
+    "热搜第一名明星",
+)
+
+_GOSSIP_CATEGORIES = ("娱乐", "明星", "剧集", "综艺", "文娱", "饭圈")
+
+
+def _normalize_image_url(url: Any) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("//"):
+        return f"https:{raw}"
+    if raw.startswith("http://"):
+        return "https://" + raw[7:]
+    if raw.startswith("https://"):
+        return raw
+    return ""
+
+
+def clean_signal_excerpt(raw_excerpt: str) -> str:
+    """Strip internal comment/prefix markers to produce clean readable body text."""
+    text = str(raw_excerpt or "").strip()
+    if not text:
+        return ""
+    if "[高赞热评]" in text:
+        text = text.split("[高赞热评]", 1)[0].strip()
+    for prefix in ("[问题描述]", "[首楼摘要]", "[话题导语]"):
+        if text.startswith(prefix):
+            text = text[len(prefix) :].strip()
+    return " ".join(text.split())[:520]
+
+
+def is_celebrity_gossip_signal(title: str, category_tag: str = "", excerpt: str = "") -> bool:
+    """Detect pure entertainment/celebrity gossip items (especially those without practical value)."""
+    cat = (category_tag or "").strip()
+    t = (title or "").strip()
+    ex = (excerpt or "").strip()
+    if any(c in cat for c in _GOSSIP_CATEGORIES) and len(clean_signal_excerpt(ex)) < 40:
+        return True
+    if any(k in t for k in _GOSSIP_KEYWORDS):
+        return True
+    return False
+
+
+def build_hotspot_one_liner(
+    title: str,
+    excerpt: str = "",
+    platform: str = "",
+    category_tag: str = "",
+    hot_comments: list[dict[str, Any]] | None = None,
+    author_id: str = "",
+    metric_raw_text: str = "",
+) -> str:
+    """Generate a crisp plain-language 1-sentence summary ('一句话看懂发生了什么')."""
+    clean_body = clean_signal_excerpt(excerpt)
+    # Ignore meaningless 1-2 word category tokens or pure '-' placeholders
+    if clean_body in ("-", "--", "暂无", "暂无简介") or len(clean_body) < 8:
+        clean_body = ""
+    if clean_body:
+        first_sent = clean_body.replace("\n", " ").strip()
+        for sep in ("。", "！", "？", "；"):
+            idx = first_sent.find(sep)
+            if 18 <= idx <= 96:
+                first_sent = first_sent[: idx + 1]
+                break
+        if len(first_sent) > 96:
+            first_sent = first_sent[:94].rstrip("，、 ") + "…"
+        return first_sent
+
+    comments = hot_comments or []
+    if comments and isinstance(comments[0], dict) and str(comments[0].get("text") or "").strip():
+        top_c = str(comments[0].get("text")).strip()[:52]
+        return f"围绕「{title[:26]}」引发热议，高赞评论聚焦：{top_c}"
+
+    bits: list[str] = []
+    if platform:
+        bits.append(f"{platform}正在热议")
+    if category_tag and category_tag not in ("综合", "热搜", "全部"):
+        bits.append(f"【{category_tag}】")
+    if author_id:
+        bits.append(f"由 {author_id} 带动讨论")
+    if metric_raw_text:
+        bits.append(f"当前热度 {metric_raw_text}")
+    if bits:
+        return f"{' · '.join(bits[:2])}「{title[:32]}」，适合结合普通人视角快速切入。"
+    return f"全网正在讨论「{title[:36]}」，适合从亲身体验或避坑拆解角度切入。"
+
+
+def build_colloquial_angles(
+    title: str,
+    excerpt: str = "",
+    platform: str = "",
+    hot_comments: list[dict[str, Any]] | None = None,
+    category_tag: str = "",
+) -> list[dict[str, str]]:
+    """Generate 3 plain-language Doujia-style creation angles (科普揭秘 / 亲身避坑 / 反差吐槽)."""
+    short_title = title.strip()[:26]
+    comments = hot_comments or []
+    top_comment = ""
+    if comments and isinstance(comments[0], dict):
+        top_comment = str(comments[0].get("text") or "").strip()[:38]
+
+    clean_body = clean_signal_excerpt(excerpt)
+    cat_hint = f"（{category_tag}视角）" if category_tag and len(category_tag) <= 8 else ""
+
+    angle_explain = {
+        "type": "科普揭秘",
+        "label": f"30秒把「{short_title}」背后的门道讲明白",
+        "hook": (
+            f"都在聊「{short_title}」，但大多数人没看懂真正起作用的那一步{cat_hint}。"
+            if not clean_body
+            else f"别光看「{short_title}」的热闹，我把背后的真实逻辑拆成了三句大白话。"
+        ),
+    }
+    angle_pitfall = {
+        "type": "亲身避坑",
+        "label": "普通人遇到同类事，最容易踩的 2 个坑",
+        "hook": f"看完「{short_title}」先别急着跟风，普通人最容易忽略的隐性代价其实是这个。",
+    }
+    angle_contrast = {
+        "type": "反差吐槽",
+        "label": "把评论区最高赞的真实共鸣拍出来",
+        "hook": (
+            f"评论区有句话点赞最高：「{top_comment}」——其实大家真正破防的点就在这。"
+            if top_comment
+            else f"表面上看大家在讨论「{short_title}」，其实戳中了每个人心里最不想承认的那点事。"
+        ),
+    }
+    return [angle_explain, angle_pitfall, angle_contrast]
+
+
+def _compute_bilibili_engagement_and_hit(
+    stat: dict[str, Any],
+    rcmd_reason: str = "",
+    follower_count: int | None = None,
+) -> tuple[float | None, bool]:
+    """Compute engagement ratio and detect '素人/低粉爆款' breakout videos."""
+    views = _safe_float(stat.get("view")) or 0.0
+    likes = _safe_float(stat.get("like")) or 0.0
+    coins = _safe_float(stat.get("coin")) or 0.0
+    favs = _safe_float(stat.get("favorite")) or 0.0
+    replies = _safe_float(stat.get("reply")) or 0.0
+
+    engagement_ratio: float | None = None
+    if views >= 100:
+        # Weighted interaction rate (likes + 2*coins + favorites + 2*replies) / views
+        engagement_ratio = round((likes + coins * 2.0 + favs + replies * 2.0) / views, 4)
+
+    low_hit = False
+    if follower_count is not None and follower_count >= 0:
+        if follower_count < 150_000 and views >= max(30_000.0, follower_count * 2.5):
+            low_hit = True
+        elif follower_count < 50_000 and views >= 15_000.0:
+            low_hit = True
+    if not low_hit:
+        rcmd_cues = ("黑马", "新星", "新人", "宝藏", "高赞", "百万播放", "热议", "入站必刷", "编辑推荐")
+        if any(c in (rcmd_reason or "") for c in rcmd_cues):
+            low_hit = True
+        elif engagement_ratio is not None and engagement_ratio >= 0.095 and views >= 20_000:
+            low_hit = True
+    return engagement_ratio, low_hit
+
+
+def _format_cn_count(val: float | None, unit: str = "") -> str:
+    if val is None:
+        return ""
+    if val >= 100_000_000:
+        return f"{val / 100_000_000:.1f}亿{unit}"
+    if val >= 10_000:
+        return f"{val / 10_000:.1f}万{unit}"
+    return f"{int(val)}{unit}"
 
 
 def _safe_float(val: Any) -> float | None:
@@ -362,7 +559,7 @@ class BilibiliHotCollector(BaseCollector):
     async def fetch(self, timeout: float = 10.0) -> tuple[list[NormalizedSignalItem], datetime | None]:
         await _rate_limit_wait(self.domain, 1.0)
         url = "https://s.search.bilibili.com/main/hotword?limit=30"
-        headers = {"User-Agent": "Mozilla/5.0 KernelStudio/2.0", "Referer": "https://www.bilibili.com"}
+        headers = {"User-Agent": "Mozilla/5.0 KernelStudio/3.0", "Referer": "https://www.bilibili.com"}
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.get(url, headers=headers)
             resp.raise_for_status()
@@ -375,35 +572,88 @@ class BilibiliHotCollector(BaseCollector):
             kw = str(row.get("keyword") or row.get("show_name") or "").strip()
             if not kw:
                 continue
-            items.append(
-                NormalizedSignalItem(
-                    platform="B站",
-                    source_board="bilibili_hot",
-                    aggregator_channel="bilibili_direct",
-                    raw_id=str(row.get("hot_id") or kw),
-                    raw_title=str(row.get("show_name") or kw),
-                    raw_excerpt=str(row.get("word_type") or ""),
-                    canonical_url=f"https://search.bilibili.com/all?keyword={kw}",
-                    upstream_updated_at=now,
-                    board_length=board_len,
-                    rank=idx,
-                    metric_name="hot_score",
-                    metric_unit="score",
-                    metric_value=_safe_float(row.get("heat_score")),
-                )
+            title = str(row.get("show_name") or kw).strip()
+            heat = _safe_float(row.get("heat_score"))
+            word_type = str(row.get("word_type") or "")
+            cat = "热梗" if word_type in ("4", "5") else "B站热搜"
+            metric_text = _format_cn_count(heat, "热度") if heat else f"热搜第 {idx} 位"
+            item = NormalizedSignalItem(
+                platform="B站",
+                source_board="bilibili_hot",
+                aggregator_channel="bilibili_direct",
+                raw_id=str(row.get("hot_id") or kw),
+                raw_title=title,
+                raw_excerpt="",
+                cover_url="",
+                category_tag=cat,
+                canonical_url=f"https://search.bilibili.com/all?keyword={kw}",
+                upstream_updated_at=now,
+                board_length=board_len,
+                rank=idx,
+                metric_name="hot_score",
+                metric_unit="score",
+                metric_value=heat,
+                metric_raw_text=metric_text,
+                low_follower_hit=idx <= 10 and not is_celebrity_gossip_signal(title, cat),
             )
+            item.summary_one_liner = build_hotspot_one_liner(
+                title, "", "B站", cat, [], "", metric_text
+            )
+            item.angles = build_colloquial_angles(title, "", "B站", [], cat)
+            items.append(item)
         return items, now
+
+
+async def _enrich_bilibili_creator_stats(
+    client: httpx.AsyncClient,
+    items: list[NormalizedSignalItem],
+    headers: dict[str, str],
+    top_n: int = 18,
+    timeout: float = 3.5,
+) -> None:
+    """Concurrently lookup UP follower counts for top candidates to identify genuine low-follower hits."""
+    sem = asyncio.Semaphore(5)
+
+    async def _fetch_fans(it: NormalizedSignalItem) -> None:
+        mid = it.extra.get("mid")
+        if not mid:
+            return
+        async with sem:
+            try:
+                resp = await client.get(
+                    f"https://api.bilibili.com/x/relation/stat?vmid={mid}",
+                    headers=headers,
+                    timeout=min(timeout, 3.5),
+                )
+                if resp.status_code != 200:
+                    return
+                payload = resp.json()
+                if payload.get("code") != 0:
+                    return
+                fans = (payload.get("data") or {}).get("follower")
+                if isinstance(fans, int):
+                    it.extra["follower_count"] = fans
+                    stat = it.extra.get("stat") or {}
+                    rcmd = str(it.extra.get("rcmd_reason") or "")
+                    eng, low_hit = _compute_bilibili_engagement_and_hit(stat, rcmd, follower_count=fans)
+                    if eng is not None:
+                        it.engagement_ratio = eng
+                    it.low_follower_hit = low_hit
+            except Exception:
+                return
+
+    await asyncio.gather(*[_fetch_fans(it) for it in items[:top_n]])
 
 
 async def _enrich_bilibili_hot_comments(
     client: httpx.AsyncClient,
     items: list[NormalizedSignalItem],
     headers: dict[str, str],
-    top_n: int = 10,
+    top_n: int = 15,
     comments_per_video: int = 5,
     timeout: float = 4.5,
 ) -> None:
-    """Lightweight top-5 liked comments enrichment for top-10 Bilibili video candidates."""
+    """Top-5 liked comments enrichment for top-15 Bilibili video candidates (structured + backward-compatible excerpt)."""
     sem = asyncio.Semaphore(4)
 
     async def _fetch_one(it: NormalizedSignalItem) -> None:
@@ -424,17 +674,33 @@ async def _enrich_bilibili_hot_comments(
                     return
                 replies = (payload.get("data") or {}).get("replies") or []
                 snippets: list[str] = []
+                structured: list[dict[str, Any]] = []
                 for rep in replies[:comments_per_video]:
                     msg = " ".join(str((rep.get("content") or {}).get("message") or "").split())
                     if not msg:
                         continue
-                    likes = rep.get("like") or 0
+                    likes = int(rep.get("like") or 0)
+                    author = str((rep.get("member") or {}).get("uname") or "").strip()
                     snippets.append(f"(赞{likes}) {msg[:85]}")
+                    structured.append({"text": msg[:160], "likes": likes, "author": author[:24]})
                 if snippets:
+                    it.hot_comments = structured
                     prefix = f"{it.raw_excerpt.strip()} " if it.raw_excerpt.strip() else ""
                     it.raw_excerpt = f"{prefix}[高赞热评] " + " | ".join(snippets)
-                    it.raw_excerpt = it.raw_excerpt[:1200]
+                    it.raw_excerpt = it.raw_excerpt[:1400]
                     it.extra["has_comments"] = True
+                    it.summary_one_liner = build_hotspot_one_liner(
+                        it.raw_title,
+                        it.raw_excerpt,
+                        it.platform,
+                        it.category_tag,
+                        it.hot_comments,
+                        it.author_id,
+                        it.metric_raw_text,
+                    )
+                    it.angles = build_colloquial_angles(
+                        it.raw_title, it.raw_excerpt, it.platform, it.hot_comments, it.category_tag
+                    )
             except Exception:
                 return
 
@@ -447,8 +713,8 @@ class BilibiliPopularCollector(BaseCollector):
 
     async def fetch(self, timeout: float = 10.0) -> tuple[list[NormalizedSignalItem], datetime | None]:
         await _rate_limit_wait(self.domain, 1.0)
-        url = "https://api.bilibili.com/x/web-interface/popular?ps=25&pn=1"
-        headers = {"User-Agent": "Mozilla/5.0 KernelStudio/2.0", "Referer": "https://www.bilibili.com"}
+        url = "https://api.bilibili.com/x/web-interface/popular?ps=30&pn=1"
+        headers = {"User-Agent": "Mozilla/5.0 KernelStudio/3.0", "Referer": "https://www.bilibili.com"}
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.get(url, headers=headers)
             resp.raise_for_status()
@@ -462,27 +728,51 @@ class BilibiliPopularCollector(BaseCollector):
                 stat = row.get("stat") or {}
                 pub = row.get("pubdate")
                 pub_dt = datetime.fromtimestamp(pub, tz=timezone.utc) if isinstance(pub, (int, float)) else None
-                items.append(
-                    NormalizedSignalItem(
-                        platform="B站",
-                        source_board="bilibili_popular",
-                        aggregator_channel="bilibili_direct",
-                        raw_id=bvid,
-                        raw_title=str(row.get("title") or "").strip(),
-                        raw_excerpt=str(row.get("desc") or "")[:240],
-                        canonical_url=f"https://www.bilibili.com/video/{bvid}",
-                        author_id=str((row.get("owner") or {}).get("name") or ""),
-                        published_at=pub_dt,
-                        upstream_updated_at=now,
-                        board_length=board_len,
-                        rank=idx,
-                        metric_name="view",
-                        metric_unit="播放",
-                        metric_value=_safe_float(stat.get("view")),
-                        extra={"aid": row.get("aid")},
-                    )
+                title = str(row.get("title") or "").strip()
+                desc = " ".join(str(row.get("desc") or "").split())[:420]
+                if desc in ("-", "--"):
+                    desc = ""
+                tname = str(row.get("tname") or "").strip()
+                rcmd_reason = str((row.get("rcmd_reason") or {}).get("content") or "").strip()
+                owner = row.get("owner") or {}
+                author_name = str(owner.get("name") or "").strip()
+                views = _safe_float(stat.get("view"))
+                eng_ratio, low_hit = _compute_bilibili_engagement_and_hit(stat, rcmd_reason)
+                metric_text = _format_cn_count(views, "播放")
+                if rcmd_reason and not metric_text:
+                    metric_text = rcmd_reason
+                item = NormalizedSignalItem(
+                    platform="B站",
+                    source_board="bilibili_popular",
+                    aggregator_channel="bilibili_direct",
+                    raw_id=bvid,
+                    raw_title=title,
+                    raw_excerpt=desc,
+                    cover_url=_normalize_image_url(row.get("pic")),
+                    summary_one_liner=build_hotspot_one_liner(
+                        title, desc or rcmd_reason, "B站", tname, [], author_name, metric_text
+                    ),
+                    low_follower_hit=low_hit,
+                    engagement_ratio=eng_ratio,
+                    category_tag=tname or "热门视频",
+                    angles=build_colloquial_angles(title, desc or rcmd_reason, "B站", [], tname),
+                    canonical_url=f"https://www.bilibili.com/video/{bvid}",
+                    author_id=author_name,
+                    published_at=pub_dt,
+                    upstream_updated_at=now,
+                    board_length=board_len,
+                    rank=idx,
+                    metric_name="view",
+                    metric_unit="播放",
+                    metric_value=views,
+                    metric_raw_text=metric_text,
+                    extra={"aid": row.get("aid"), "mid": owner.get("mid"), "stat": stat, "rcmd_reason": rcmd_reason},
                 )
-            await _enrich_bilibili_hot_comments(client, items, headers, top_n=10, comments_per_video=5, timeout=timeout)
+                items.append(item)
+            await asyncio.gather(
+                _enrich_bilibili_hot_comments(client, items, headers, top_n=15, comments_per_video=5, timeout=timeout),
+                _enrich_bilibili_creator_stats(client, items, headers, top_n=18, timeout=min(timeout, 3.5)),
+            )
         return items, now
 
 
@@ -493,7 +783,7 @@ class BilibiliRankCollector(BaseCollector):
     async def fetch(self, timeout: float = 10.0) -> tuple[list[NormalizedSignalItem], datetime | None]:
         await _rate_limit_wait(self.domain, 1.0)
         url = "https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all"
-        headers = {"User-Agent": "Mozilla/5.0 KernelStudio/2.0", "Referer": "https://www.bilibili.com"}
+        headers = {"User-Agent": "Mozilla/5.0 KernelStudio/3.0", "Referer": "https://www.bilibili.com"}
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.get(url, headers=headers)
             resp.raise_for_status()
@@ -505,27 +795,111 @@ class BilibiliRankCollector(BaseCollector):
             for idx, row in enumerate(raw_list[:30], start=1):
                 bvid = str(row.get("bvid") or idx)
                 stat = row.get("stat") or {}
-                items.append(
-                    NormalizedSignalItem(
-                        platform="B站",
-                        source_board="bilibili_rank",
-                        aggregator_channel="bilibili_direct",
-                        raw_id=bvid,
-                        raw_title=str(row.get("title") or "").strip(),
-                        raw_excerpt=str(row.get("desc") or "")[:240],
-                        canonical_url=f"https://www.bilibili.com/video/{bvid}",
-                        author_id=str((row.get("owner") or {}).get("name") or ""),
-                        upstream_updated_at=now,
-                        board_length=board_len,
-                        rank=idx,
-                        metric_name="score",
-                        metric_unit="综合分",
-                        metric_value=_safe_float(row.get("score") or stat.get("view")),
-                        extra={"aid": row.get("aid")},
-                    )
+                title = str(row.get("title") or "").strip()
+                desc = " ".join(str(row.get("desc") or "").split())[:420]
+                if desc in ("-", "--"):
+                    desc = ""
+                tname = str(row.get("tname") or "").strip()
+                owner = row.get("owner") or {}
+                author_name = str(owner.get("name") or "").strip()
+                views = _safe_float(stat.get("view"))
+                eng_ratio, low_hit = _compute_bilibili_engagement_and_hit(stat, "")
+                metric_text = _format_cn_count(views, "播放") if views else f"排行第 {idx} 位"
+                item = NormalizedSignalItem(
+                    platform="B站",
+                    source_board="bilibili_rank",
+                    aggregator_channel="bilibili_direct",
+                    raw_id=bvid,
+                    raw_title=title,
+                    raw_excerpt=desc,
+                    cover_url=_normalize_image_url(row.get("pic")),
+                    summary_one_liner=build_hotspot_one_liner(
+                        title, desc, "B站", tname, [], author_name, metric_text
+                    ),
+                    low_follower_hit=low_hit,
+                    engagement_ratio=eng_ratio,
+                    category_tag=tname or "全站排行",
+                    angles=build_colloquial_angles(title, desc, "B站", [], tname),
+                    canonical_url=f"https://www.bilibili.com/video/{bvid}",
+                    author_id=author_name,
+                    upstream_updated_at=now,
+                    board_length=board_len,
+                    rank=idx,
+                    metric_name="score",
+                    metric_unit="综合分",
+                    metric_value=_safe_float(row.get("score") or stat.get("view")),
+                    metric_raw_text=metric_text,
+                    extra={"aid": row.get("aid"), "mid": owner.get("mid"), "stat": stat},
                 )
-            await _enrich_bilibili_hot_comments(client, items, headers, top_n=10, comments_per_video=5, timeout=timeout)
+                items.append(item)
+            await asyncio.gather(
+                _enrich_bilibili_hot_comments(client, items, headers, top_n=15, comments_per_video=5, timeout=timeout),
+                _enrich_bilibili_creator_stats(client, items, headers, top_n=18, timeout=min(timeout, 3.5)),
+            )
         return items, now
+
+
+async def _enrich_weibo_topic_snippets(
+    client: httpx.AsyncClient,
+    items: list[NormalizedSignalItem],
+    headers: dict[str, str],
+    top_n: int = 10,
+    timeout: float = 3.5,
+) -> None:
+    """Best-effort lightweight snippet/cover enrichment for top non-gossip Weibo hot topics."""
+    sem = asyncio.Semaphore(3)
+    candidates = [it for it in items if not is_celebrity_gossip_signal(it.raw_title, it.category_tag)][:top_n]
+
+    async def _fetch_one(it: NormalizedSignalItem) -> None:
+        async with sem:
+            try:
+                q = httpx.QueryParams({"containerid": f"100103type=1&q=#{it.raw_title}#"})
+                resp = await client.get(
+                    f"https://m.weibo.cn/api/container/getIndex?{q}",
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                        "Referer": "https://m.weibo.cn/",
+                        "X-Requested-With": "XMLHttpRequest",
+                    },
+                    timeout=min(timeout, 3.5),
+                )
+                if resp.status_code != 200:
+                    return
+                payload = resp.json()
+                cards = (payload.get("data") or {}).get("cards") or []
+                comments: list[dict[str, Any]] = []
+                for card in cards[:8]:
+                    mblog = card.get("mblog")
+                    if not isinstance(mblog, dict):
+                        continue
+                    raw_html = str(mblog.get("text") or "")
+                    clean = " ".join(BeautifulSoup(raw_html, "html.parser").get_text(" ", strip=True).split())
+                    if clean and len(clean) >= 12:
+                        if not it.raw_excerpt or len(it.raw_excerpt) < 20:
+                            it.raw_excerpt = clean[:420]
+                        else:
+                            likes = int(mblog.get("attitudes_count") or 0)
+                            author = str((mblog.get("user") or {}).get("screen_name") or "").strip()
+                            comments.append({"text": clean[:140], "likes": likes, "author": author[:24]})
+                    if not it.cover_url:
+                        pics = mblog.get("pics") or []
+                        if pics and isinstance(pics[0], dict):
+                            it.cover_url = _normalize_image_url(pics[0].get("url") or (pics[0].get("large") or {}).get("url"))
+                        elif mblog.get("original_pic"):
+                            it.cover_url = _normalize_image_url(mblog.get("original_pic"))
+                if comments:
+                    it.hot_comments = comments[:3]
+                if it.raw_excerpt or it.hot_comments:
+                    it.summary_one_liner = build_hotspot_one_liner(
+                        it.raw_title, it.raw_excerpt, it.platform, it.category_tag, it.hot_comments, it.author_id, it.metric_raw_text
+                    )
+                    it.angles = build_colloquial_angles(
+                        it.raw_title, it.raw_excerpt, it.platform, it.hot_comments, it.category_tag
+                    )
+            except Exception:
+                return
+
+    await asyncio.gather(*[_fetch_one(it) for it in candidates])
 
 
 class WeiboHotCollector(BaseCollector):
@@ -543,32 +917,92 @@ class WeiboHotCollector(BaseCollector):
             resp = await client.get(url, headers=headers)
             resp.raise_for_status()
             data = resp.json()
-        raw_list = (data.get("data") or {}).get("realtime") or []
-        now = utcnow()
-        board_len = len(raw_list)
-        items: list[NormalizedSignalItem] = []
-        for idx, row in enumerate(raw_list[:35], start=1):
-            word = str(row.get("word") or row.get("note") or "").strip()
-            if not word:
-                continue
-            items.append(
-                NormalizedSignalItem(
+            raw_list = (data.get("data") or {}).get("realtime") or []
+            now = utcnow()
+            board_len = len(raw_list)
+            items: list[NormalizedSignalItem] = []
+            for idx, row in enumerate(raw_list[:35], start=1):
+                word = str(row.get("word") or row.get("note") or "").strip()
+                if not word:
+                    continue
+                cat = str(row.get("category") or row.get("label_name") or "").strip()
+                raw_hot = _safe_float(row.get("raw_hot") if "raw_hot" in row else row.get("num"))
+                metric_text = _format_cn_count(raw_hot, "热度") if raw_hot else f"热搜第 {idx} 位"
+                mblog_hint = str(row.get("word_scheme") or "").strip()
+                label_name = str(row.get("label_name") or "").strip()
+                low_hit = label_name in ("新", "沸", "爆") and not is_celebrity_gossip_signal(word, cat)
+                item = NormalizedSignalItem(
                     platform="微博",
                     source_board="weibo_hot",
                     aggregator_channel="weibo_direct",
                     raw_id=word,
                     raw_title=word,
-                    raw_excerpt=str(row.get("category") or row.get("label_name") or ""),
+                    raw_excerpt=cat or mblog_hint,
+                    cover_url="",
+                    category_tag=cat or "微博热搜",
+                    low_follower_hit=low_hit,
                     canonical_url=f"https://s.weibo.com/weibo?q=%23{word}%23",
                     upstream_updated_at=now,
                     board_length=board_len,
                     rank=idx,
                     metric_name="raw_hot",
                     metric_unit="raw_hot",
-                    metric_value=_safe_float(row.get("raw_hot") if "raw_hot" in row else row.get("num")),
+                    metric_value=raw_hot,
+                    metric_raw_text=metric_text,
                 )
-            )
+                item.summary_one_liner = build_hotspot_one_liner(word, "", "微博", cat, [], "", metric_text)
+                item.angles = build_colloquial_angles(word, "", "微博", [], cat)
+                items.append(item)
+            await _enrich_weibo_topic_snippets(client, items, headers, top_n=10, timeout=min(timeout, 3.5))
         return items, now
+
+
+async def _enrich_zhihu_top_answers(
+    client: httpx.AsyncClient,
+    items: list[NormalizedSignalItem],
+    headers: dict[str, str],
+    top_n: int = 10,
+    timeout: float = 3.5,
+) -> None:
+    """Best-effort concurrent fetch of top public answer excerpts for top-10 Zhihu hot questions."""
+    sem = asyncio.Semaphore(3)
+
+    async def _fetch_one(it: NormalizedSignalItem) -> None:
+        qid = it.raw_id
+        if not qid or not qid.isdigit():
+            return
+        async with sem:
+            try:
+                resp = await client.get(
+                    f"https://www.zhihu.com/api/v4/questions/{qid}/answers?limit=3&sort_by=default&include=data[*].excerpt,voteup_count,author.name",
+                    headers=headers,
+                    timeout=min(timeout, 3.5),
+                )
+                if resp.status_code != 200:
+                    return
+                payload = resp.json()
+                rows = payload.get("data") or []
+                comments: list[dict[str, Any]] = []
+                for ans in rows[:3]:
+                    ex = " ".join(str(ans.get("excerpt") or "").split())
+                    if not ex:
+                        continue
+                    likes = int(ans.get("voteup_count") or 0)
+                    author = str((ans.get("author") or {}).get("name") or "").strip()
+                    comments.append({"text": ex[:160], "likes": likes, "author": author[:24]})
+                if comments:
+                    it.hot_comments = comments
+                    it.extra["has_comments"] = True
+                    it.summary_one_liner = build_hotspot_one_liner(
+                        it.raw_title, it.raw_excerpt, it.platform, it.category_tag, it.hot_comments, it.author_id, it.metric_raw_text
+                    )
+                    it.angles = build_colloquial_angles(
+                        it.raw_title, it.raw_excerpt, it.platform, it.hot_comments, it.category_tag
+                    )
+            except Exception:
+                return
+
+    await asyncio.gather(*[_fetch_one(it) for it in items[:top_n]])
 
 
 class ZhihuHotCollector(BaseCollector):
@@ -597,29 +1031,47 @@ class ZhihuHotCollector(BaseCollector):
                             qid = str(target.get("id") or idx)
                             detail_text = str(row.get("detail_text") or "")
                             hot_num = _safe_float(detail_text.replace("热度", "").strip())
-                            excerpt = str(target.get("excerpt") or "").strip()
+                            excerpt = " ".join(str(target.get("excerpt") or "").split()).strip()
                             answer_cnt = target.get("answer_count")
+                            comment_cnt = target.get("comment_count") or 0
+                            children = row.get("children") or []
+                            thumb = ""
+                            if children and isinstance(children[0], dict):
+                                thumb = _normalize_image_url(children[0].get("thumbnail"))
+                            display_excerpt = excerpt
                             if excerpt and answer_cnt:
-                                excerpt = f"[问题描述] {excerpt[:360]}（已有 {answer_cnt} 条公开回答）"
-                            items.append(
-                                NormalizedSignalItem(
-                                    platform="知乎",
-                                    source_board="zhihu_hot",
-                                    aggregator_channel="zhihu_public_api",
-                                    raw_id=qid,
-                                    raw_title=title,
-                                    raw_excerpt=excerpt[:500],
-                                    canonical_url=f"https://www.zhihu.com/question/{qid}",
-                                    upstream_updated_at=now,
-                                    board_length=board_len,
-                                    rank=idx,
-                                    metric_name="detail_text",
-                                    metric_unit="热度",
-                                    metric_value=hot_num,
-                                    metric_raw_text=detail_text,
-                                )
+                                display_excerpt = f"[问题描述] {excerpt[:360]}（已有 {answer_cnt} 条公开回答）"
+                            elif not excerpt and answer_cnt:
+                                display_excerpt = f"知乎热议提问，已有 {answer_cnt} 条公开回答"
+                            eng_ratio = round(min(1.0, (int(answer_cnt or 0) + int(comment_cnt or 0)) / max(hot_num or 10000.0, 1000.0)), 4) if answer_cnt else None
+                            low_hit = bool(answer_cnt and int(answer_cnt) >= 150 and not is_celebrity_gossip_signal(title))
+                            item = NormalizedSignalItem(
+                                platform="知乎",
+                                source_board="zhihu_hot",
+                                aggregator_channel="zhihu_public_api",
+                                raw_id=qid,
+                                raw_title=title,
+                                raw_excerpt=display_excerpt[:500],
+                                cover_url=thumb,
+                                summary_one_liner=build_hotspot_one_liner(
+                                    title, excerpt or display_excerpt, "知乎", "知乎热榜", [], "", detail_text
+                                ),
+                                low_follower_hit=low_hit,
+                                engagement_ratio=eng_ratio,
+                                category_tag="深度问答",
+                                angles=build_colloquial_angles(title, excerpt, "知乎", [], "深度问答"),
+                                canonical_url=f"https://www.zhihu.com/question/{qid}",
+                                upstream_updated_at=now,
+                                board_length=board_len,
+                                rank=idx,
+                                metric_name="detail_text",
+                                metric_unit="热度",
+                                metric_value=hot_num,
+                                metric_raw_text=detail_text or f"热榜第 {idx} 位",
                             )
+                            items.append(item)
                         if items:
+                            await _enrich_zhihu_top_answers(client, items, headers, top_n=10, timeout=min(timeout, 3.5))
                             return items, now
             except Exception:
                 pass
@@ -636,23 +1088,29 @@ class ZhihuHotCollector(BaseCollector):
                 if not title:
                     continue
                 cid = str(row.get("contId") or idx)
-                items.append(
-                    NormalizedSignalItem(
-                        platform="澎湃热榜",
-                        source_board="zhihu_hot",
-                        aggregator_channel="thepaper_public_fallback",
-                        raw_id=f"thepaper_{cid}",
-                        raw_title=title,
-                        raw_excerpt=str(row.get("nodeInfo", {}).get("name") or "")[:240],
-                        canonical_url=f"https://www.thepaper.cn/newsDetail_forward_{cid}",
-                        upstream_updated_at=now,
-                        board_length=board_len,
-                        rank=idx,
-                        metric_name="hot_rank",
-                        metric_unit="位次",
-                        metric_value=float(max(1, board_len - idx + 1)),
-                    )
+                node_name = str(row.get("nodeInfo", {}).get("name") or "")[:60]
+                pic = _normalize_image_url(row.get("pic") or row.get("smallPic"))
+                item = NormalizedSignalItem(
+                    platform="澎湃热榜",
+                    source_board="zhihu_hot",
+                    aggregator_channel="thepaper_public_fallback",
+                    raw_id=f"thepaper_{cid}",
+                    raw_title=title,
+                    raw_excerpt=node_name[:240],
+                    cover_url=pic,
+                    summary_one_liner=build_hotspot_one_liner(title, node_name, "澎湃热榜", node_name, [], "", f"热榜第 {idx} 位"),
+                    category_tag=node_name or "时事热点",
+                    angles=build_colloquial_angles(title, node_name, "澎湃热榜", [], node_name),
+                    canonical_url=f"https://www.thepaper.cn/newsDetail_forward_{cid}",
+                    upstream_updated_at=now,
+                    board_length=board_len,
+                    rank=idx,
+                    metric_name="hot_rank",
+                    metric_unit="位次",
+                    metric_value=float(max(1, board_len - idx + 1)),
+                    metric_raw_text=f"热榜第 {idx} 位",
                 )
+                items.append(item)
             return items, now
 
 
@@ -672,26 +1130,54 @@ class DouyinHotCollector(BaseCollector):
         now = utcnow()
         board_len = len(raw_list)
         items: list[NormalizedSignalItem] = []
+        label_map = {1: "新上榜", 2: "推荐", 3: "热议", 4: "爆火", 5: "首发", 8: "挑战赛", 16: "飙升"}
         for idx, row in enumerate(raw_list[:35], start=1):
             word = str(row.get("word") or "").strip()
             if not word:
                 continue
-            items.append(
-                NormalizedSignalItem(
-                    platform="抖音",
-                    source_board="douyin_hot",
-                    aggregator_channel="douyin_direct",
-                    raw_id=str(row.get("sentence_id") or word),
-                    raw_title=word,
-                    canonical_url=f"https://www.douyin.com/search/{word}",
-                    upstream_updated_at=now,
-                    board_length=board_len,
-                    rank=idx,
-                    metric_name="hot_value",
-                    metric_unit="hot_value",
-                    metric_value=_safe_float(row.get("hot_value")),
-                )
+            cover_obj = row.get("word_cover") or {}
+            url_list = cover_obj.get("url_list") or []
+            cover = _normalize_image_url(url_list[0] if url_list else "")
+            hot_val = _safe_float(row.get("hot_value"))
+            video_cnt = int(row.get("video_count") or 0)
+            label_code = int(row.get("label") or 0)
+            label_tag = label_map.get(label_code, "抖音热点")
+            metric_text = _format_cn_count(hot_val, "热度") if hot_val else f"热点第 {idx} 位"
+            excerpt_bits = []
+            if video_cnt > 0:
+                excerpt_bits.append(f"相关讨论视频 {video_cnt} 条")
+            if label_tag != "抖音热点":
+                excerpt_bits.append(f"趋势标签：{label_tag}")
+            excerpt = "，".join(excerpt_bits)
+            # Surging / newly rising / high video-momentum non-gossip topics are prime for new accounts
+            low_hit = (
+                (label_code in (1, 8, 16) or (video_cnt > 0 and video_cnt <= 25 and (hot_val or 0) >= 6_000_000))
+                and not is_celebrity_gossip_signal(word, label_tag)
             )
+            eng_ratio = round(min(1.0, video_cnt / max(idx * 2.0, 1.0) * 0.05), 4) if video_cnt > 0 else None
+            item = NormalizedSignalItem(
+                platform="抖音",
+                source_board="douyin_hot",
+                aggregator_channel="douyin_direct",
+                raw_id=str(row.get("sentence_id") or word),
+                raw_title=word,
+                raw_excerpt=excerpt,
+                cover_url=cover,
+                summary_one_liner=build_hotspot_one_liner(word, excerpt, "抖音", label_tag, [], "", metric_text),
+                low_follower_hit=low_hit,
+                engagement_ratio=eng_ratio,
+                category_tag=label_tag,
+                angles=build_colloquial_angles(word, excerpt, "抖音", [], label_tag),
+                canonical_url=f"https://www.douyin.com/search/{word}",
+                upstream_updated_at=now,
+                board_length=board_len,
+                rank=idx,
+                metric_name="hot_value",
+                metric_unit="hot_value",
+                metric_value=hot_val,
+                metric_raw_text=metric_text,
+            )
+            items.append(item)
         return items, now
 
 
@@ -722,23 +1208,34 @@ class BaiduHotCollector(BaseCollector):
             word = str(row.get("word") or row.get("query") or "").strip()
             if not word:
                 continue
-            items.append(
-                NormalizedSignalItem(
-                    platform="百度",
-                    source_board="baidu_hot",
-                    aggregator_channel="baidu_direct",
-                    raw_id=word,
-                    raw_title=word,
-                    raw_excerpt=str(row.get("desc") or "")[:200],
-                    canonical_url=str(row.get("url") or f"https://www.baidu.com/s?wd={word}"),
-                    upstream_updated_at=now,
-                    board_length=board_len,
-                    rank=idx,
-                    metric_name="hot_score",
-                    metric_unit="hotScore",
-                    metric_value=_safe_float(row.get("hotScore")),
-                )
+            desc = " ".join(str(row.get("desc") or "").split())[:360]
+            cover = _normalize_image_url(row.get("img"))
+            hot_score = _safe_float(row.get("hotScore"))
+            hot_tag = str(row.get("hotTag") or "").strip()
+            tag_label = {"1": "新", "2": "商", "3": "热"}.get(hot_tag, "实时热搜")
+            metric_text = _format_cn_count(hot_score, "热搜") if hot_score else f"热搜第 {idx} 位"
+            item = NormalizedSignalItem(
+                platform="百度",
+                source_board="baidu_hot",
+                aggregator_channel="baidu_direct",
+                raw_id=word,
+                raw_title=word,
+                raw_excerpt=desc,
+                cover_url=cover,
+                summary_one_liner=build_hotspot_one_liner(word, desc, "百度", tag_label, [], "", metric_text),
+                low_follower_hit=hot_tag == "1" and bool(desc) and not is_celebrity_gossip_signal(word),
+                category_tag=tag_label,
+                angles=build_colloquial_angles(word, desc, "百度", [], tag_label),
+                canonical_url=str(row.get("url") or f"https://www.baidu.com/s?wd={word}"),
+                upstream_updated_at=now,
+                board_length=board_len,
+                rank=idx,
+                metric_name="hot_score",
+                metric_unit="hotScore",
+                metric_value=hot_score,
+                metric_raw_text=metric_text,
             )
+            items.append(item)
         return items, now
 
 
@@ -775,9 +1272,14 @@ async def _enrich_douban_post_excerpts(
                     parts.append(f"[首楼摘要] {op_text}")
                 if top_replies:
                     parts.append("[高赞热评] " + " | ".join(top_replies))
+                    it.hot_comments = [{"text": r, "likes": 0, "author": "小组热评"} for r in top_replies]
                     it.extra["has_comments"] = True
                 if parts:
                     it.raw_excerpt = " ".join(parts)[:1200]
+                    it.summary_one_liner = build_hotspot_one_liner(
+                        it.raw_title, it.raw_excerpt, it.platform, "豆瓣小组", it.hot_comments
+                    )
+                    it.angles = build_colloquial_angles(it.raw_title, it.raw_excerpt, it.platform, it.hot_comments, "豆瓣小组")
             except Exception:
                 return
 
@@ -915,6 +1417,33 @@ def ingest_normalized_items(
                 .first()
             )
 
+        resolved_one_liner = (
+            item.summary_one_liner.strip()
+            if item.summary_one_liner
+            else build_hotspot_one_liner(
+                item.raw_title,
+                item.raw_excerpt,
+                item.platform,
+                item.category_tag,
+                item.hot_comments,
+                item.author_id,
+                item.metric_raw_text,
+            )
+        )
+        resolved_angles = (
+            item.angles
+            if item.angles
+            else build_colloquial_angles(
+                item.raw_title,
+                item.raw_excerpt,
+                item.platform,
+                item.hot_comments,
+                item.category_tag,
+            )
+        )
+        hot_comments_serialized = json.dumps(item.hot_comments or [], ensure_ascii=False)
+        angles_serialized = json.dumps(resolved_angles, ensure_ascii=False)
+
         if sig is None:
             sig = RawSignalRecord(
                 project_id=project_id,
@@ -938,6 +1467,13 @@ def ingest_normalized_items(
                 license_scope=item.license_scope,
                 raw_title=item.raw_title,
                 raw_excerpt=item.raw_excerpt,
+                cover_url=_normalize_image_url(item.cover_url),
+                hot_comments_json=hot_comments_serialized,
+                summary_one_liner=resolved_one_liner,
+                low_follower_hit=bool(item.low_follower_hit),
+                engagement_ratio=item.engagement_ratio,
+                category_tag=(item.category_tag or "")[:80],
+                angles_json=angles_serialized,
                 content_hash=cache_fp,
                 is_example=item.is_example,
             )
@@ -954,6 +1490,22 @@ def ingest_normalized_items(
                 sig.relative_position = rel_pos
             if item.metric_value is not None:
                 sig.metric_value = item.metric_value
+            if item.metric_raw_text:
+                sig.metric_raw_text = item.metric_raw_text
+            if item.cover_url:
+                sig.cover_url = _normalize_image_url(item.cover_url)
+            if item.hot_comments:
+                sig.hot_comments_json = hot_comments_serialized
+            if resolved_one_liner and (not sig.summary_one_liner or len(resolved_one_liner) > len(sig.summary_one_liner)):
+                sig.summary_one_liner = resolved_one_liner
+            if item.low_follower_hit:
+                sig.low_follower_hit = True
+            if item.engagement_ratio is not None:
+                sig.engagement_ratio = item.engagement_ratio
+            if item.category_tag:
+                sig.category_tag = item.category_tag[:80]
+            if resolved_angles:
+                sig.angles_json = angles_serialized
             if item.raw_excerpt and (
                 "[高赞热评]" in item.raw_excerpt
                 or "[首楼摘要]" in item.raw_excerpt
@@ -1304,6 +1856,8 @@ async def ingest_public_webpage(db: Session, project_id: str, url: str, platform
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
     title = (soup.title.get_text(strip=True) if soup.title else "") or fetched["final_url"]
+    og_img = soup.find("meta", attrs={"property": "og:image"}) or soup.find("meta", attrs={"name": "twitter:image"})
+    cover_url = _normalize_image_url(og_img.get("content") if og_img else "")
     body = " ".join(soup.get_text(" ", strip=True).split())[:1500]
     item = NormalizedSignalItem(
         platform=platform,
@@ -1311,7 +1865,9 @@ async def ingest_public_webpage(db: Session, project_id: str, url: str, platform
         aggregator_channel="public_url_fetch",
         raw_id=hashlib.sha256(fetched["final_url"].encode("utf-8")).hexdigest()[:20],
         raw_title=title[:220],
-        raw_excerpt=body[:400],
+        raw_excerpt=body[:450],
+        cover_url=cover_url,
+        category_tag="网页素材",
         canonical_url=fetched["final_url"],
         upstream_updated_at=utcnow(),
         sample_source="public_url",

@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     )
     offline_mode: bool = os.getenv("KERNELSTUDIO_OFFLINE_MODE", "false").lower() == "true"
     poll_interval_minutes: int = int(os.getenv("KERNELSTUDIO_POLL_INTERVAL_MINUTES", "30"))
+    dsh_internal_url: str = os.getenv("DSH_INTERNAL_URL", "http://127.0.0.1:3080")
 
     # LLM defaults (read only on server; never echoed back in plaintext)
     llm_provider: str = os.getenv("LLM_PROVIDER", "local")

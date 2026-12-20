@@ -1,4 +1,4 @@
-﻿# KernelStudio 2.0 Windows PowerShell 停止脚本（仅停止本服务记录的 PID）
+﻿# KernelStudio V3 Windows PowerShell 停止脚本（仅停止本服务记录的 PID）
 $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RuntimeFile = Join-Path $RootDir "data\runtime.json"
 
@@ -8,7 +8,7 @@ if (-not (Test-Path $RuntimeFile)) {
 }
 
 $info = Get-Content $RuntimeFile -Raw | ConvertFrom-Json
-foreach ($key in @("frontend_pid", "backend_pid")) {
+foreach ($key in @("frontend_pid", "dsh_pid", "backend_pid")) {
     $pidVal = $info.$key
     if ($pidVal) {
         try {
@@ -18,4 +18,4 @@ foreach ($key in @("frontend_pid", "backend_pid")) {
     }
 }
 Remove-Item $RuntimeFile -Force -ErrorAction SilentlyContinue
-Write-Host "[KernelStudio] 服务已安全停止。"
+Write-Host "[KernelStudio] 三服务已安全停止。"

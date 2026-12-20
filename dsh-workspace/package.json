@@ -1,0 +1,14 @@
+{
+  "name": "kernelstudio-dsh-workspace",
+  "version": "3.0.0",
+  "description": "KernelStudio V3 DeepSeek-Harness (DSH) Agent Runtime, Creator Skills, and Canvas/Memory Plugins",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "smoke": "node -e \"fetch('http://127.0.0.1:' + (process.env.DSH_PORT || 3080) + '/health').then(r=>r.json()).then(d=>console.log(JSON.stringify(d,null,2)))\""
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.4"
+  }
+}

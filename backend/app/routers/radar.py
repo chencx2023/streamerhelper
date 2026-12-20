@@ -6,7 +6,7 @@ import io
 import json
 from datetime import timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -36,11 +36,15 @@ from app.services.analyzer import (
 from app.services.collectors import (
     COLLECTOR_REGISTRY,
     NormalizedSignalItem,
+    build_colloquial_angles,
+    build_hotspot_one_liner,
+    clean_signal_excerpt,
     enrich_clusters_with_llm,
     ensure_default_sources,
     ingest_normalized_items,
     ingest_public_webpage,
     ingest_rss_url,
+    is_celebrity_gossip_signal,
     run_source_scan,
 )
 from app.services.security import SSRFBlockedError
@@ -127,6 +131,7 @@ class ScanRequest(BaseModel):
     source_ids: list[str] | None = None
     idempotency_key: str | None = None
     force_offline: bool = False
+    force_refresh: bool = False
 
 
 async def _run_scan_background(job_id: str, project_id: str, source_ids: list[str], force_offline: bool) -> None:
@@ -189,7 +194,12 @@ async def trigger_radar_scan(
     sources = ensure_default_sources(db)
     enabled_ids = [s.id for s in sources if s.enabled and s.id in COLLECTOR_REGISTRY]
     source_ids = payload.source_ids or (enabled_ids if enabled_ids else list(COLLECTOR_REGISTRY.keys()))
-    ikey = payload.idempotency_key or scan_idempotency_key(project_id, bucket_minutes=10)
+    if payload.idempotency_key:
+        ikey = payload.idempotency_key
+    elif payload.force_refresh:
+        ikey = f"scan:{project_id}:manual:{int(utcnow().timestamp() * 1000)}"
+    else:
+        ikey = scan_idempotency_key(project_id, bucket_minutes=10)
     job, created = create_or_get_job(db, project_id, ikey, "scan")
     if created:
         background_tasks.add_task(_run_scan_background, job.id, project_id, source_ids, payload.force_offline)
@@ -200,6 +210,233 @@ async def trigger_radar_scan(
         "created_new": created,
         "stream_url": f"/api/projects/{project_id}/tasks/{job.id}/stream",
     }
+
+
+def _parse_hot_comments_for_signal(s: RawSignalRecord) -> list[dict[str, object]]:
+    try:
+        parsed = json.loads(s.hot_comments_json or "[]")
+        if isinstance(parsed, list) and parsed:
+            return [c for c in parsed if isinstance(c, dict) and str(c.get("text") or "").strip()]
+    except Exception:
+        pass
+    # Legacy fallback: parse "[高赞热评] (赞123) text | ..."
+    raw = s.raw_excerpt or ""
+    if "[高赞热评]" not in raw:
+        return []
+    tail = raw.split("[高赞热评]", 1)[1].strip()
+    out: list[dict[str, object]] = []
+    for part in tail.split(" | "):
+        chunk = part.strip()
+        if not chunk:
+            continue
+        likes = 0
+        if chunk.startswith("(赞") and ")" in chunk:
+            head, rest = chunk.split(")", 1)
+            digits = "".join(ch for ch in head if ch.isdigit())
+            likes = int(digits) if digits else 0
+            chunk = rest.strip()
+        if chunk:
+            out.append({"text": chunk[:160], "likes": likes, "author": ""})
+    return out[:5]
+
+
+def _serialize_rich_signal(s: RawSignalRecord, boards: list[str] | None = None) -> dict[str, object]:
+    hot_comments = _parse_hot_comments_for_signal(s)
+    clean_body = clean_signal_excerpt(s.raw_excerpt or "")
+    one_liner = (s.summary_one_liner or "").strip() or build_hotspot_one_liner(
+        s.raw_title,
+        s.raw_excerpt or "",
+        s.platform,
+        s.category_tag or "",
+        hot_comments,
+        s.author_id or "",
+        s.metric_raw_text or "",
+    )
+    angles: list[dict[str, str]] = []
+    try:
+        parsed_angles = json.loads(s.angles_json or "[]")
+        if isinstance(parsed_angles, list) and parsed_angles:
+            angles = parsed_angles
+    except Exception:
+        angles = []
+    if not angles:
+        angles = build_colloquial_angles(
+            s.raw_title, s.raw_excerpt or "", s.platform, hot_comments, s.category_tag or ""
+        )
+    is_gossip = is_celebrity_gossip_signal(s.raw_title, s.category_tag or "", s.raw_excerpt or "")
+    return {
+        "id": s.id,
+        "platform": s.platform,
+        "source_board": s.source_board,
+        "boards": boards or [s.source_board],
+        "aggregator_channel": s.aggregator_channel,
+        "raw_id": s.raw_id,
+        "raw_title": s.raw_title,
+        "raw_excerpt": s.raw_excerpt or "",
+        "clean_excerpt": clean_body,
+        "cover_url": s.cover_url or "",
+        "hot_comments": hot_comments,
+        "summary_one_liner": one_liner,
+        "low_follower_hit": bool(s.low_follower_hit),
+        "engagement_ratio": s.engagement_ratio,
+        "category_tag": s.category_tag or "",
+        "angles": angles,
+        "author_id": s.author_id or "",
+        "rank": s.rank,
+        "board_length": s.board_length,
+        "relative_position": s.relative_position,
+        "metric_name": s.metric_name,
+        "metric_unit": s.metric_unit,
+        "metric_value": s.metric_value,
+        "metric_raw_text": s.metric_raw_text or "",
+        "canonical_url": s.canonical_url or "",
+        "observed_at": s.observed_at.isoformat(),
+        "is_example": bool(s.is_example),
+        "is_gossip": is_gossip,
+        "cluster_id": s.cluster_id,
+    }
+
+
+def _signal_richness_score(s: RawSignalRecord) -> tuple[int, int, int, int, int]:
+    """Higher tuple means richer signal preferred during cross-board deduplication."""
+    comments = _parse_hot_comments_for_signal(s)
+    board_priority = 2 if s.source_board in ("bilibili_popular", "bilibili_rank") else 1
+    return (
+        1 if comments else 0,
+        1 if (s.cover_url or "").strip() else 0,
+        board_priority,
+        len(clean_signal_excerpt(s.raw_excerpt or "")),
+        -(s.rank if s.rank is not None else 999),
+    )
+
+
+@router.get("/projects/{project_id}/radar/signals")
+def list_rich_signals(
+    project_id: str,
+    platform: str | None = None,
+    keyword: str | None = None,
+    low_follower_only: bool = False,
+    hide_gossip: bool = False,
+    dedupe_cross_board: bool = True,
+    include_examples: bool = False,
+    balanced: bool = False,
+    limit: int = Query(default=80, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """
+    Unified enriched hotspot feed:
+    - Merges & deduplicates cross-board entries (e.g. bilibili_popular + bilibili_rank + bilibili_hot)
+      so Bilibili yields >= 25~30 rich unique items with covers, excerpts, low-follower badges, and hot comments.
+    - Supports 'low_follower_only' (素人/低粉爆款) and 'hide_gossip' filters.
+    """
+    base_q = db.query(RawSignalRecord).filter(RawSignalRecord.project_id == project_id)
+    live_count = base_q.filter(RawSignalRecord.is_example.is_(False)).count()
+
+    q = base_q
+    if not include_examples and live_count > 0:
+        q = q.filter(RawSignalRecord.is_example.is_(False))
+    if platform and platform != "全部":
+        q = q.filter(RawSignalRecord.platform == platform)
+    if low_follower_only:
+        q = q.filter(RawSignalRecord.low_follower_hit.is_(True))
+
+    rows = q.order_by(RawSignalRecord.observed_at.desc(), RawSignalRecord.rank.asc()).limit(450).all()
+
+    kw = (keyword or "").strip().lower()
+    if kw:
+        rows = [
+            r
+            for r in rows
+            if kw in (r.raw_title or "").lower()
+            or kw in (r.raw_excerpt or "").lower()
+            or kw in (r.summary_one_liner or "").lower()
+            or kw in (r.category_tag or "").lower()
+            or kw in (r.platform or "").lower()
+        ]
+
+    if hide_gossip:
+        rows = [r for r in rows if not is_celebrity_gossip_signal(r.raw_title, r.category_tag or "", r.raw_excerpt or "")]
+
+    if dedupe_cross_board:
+        by_key: dict[str, RawSignalRecord] = {}
+        boards_map: dict[str, list[str]] = {}
+        key_order: list[str] = []
+        for r in rows:
+            norm_title = "".join((r.raw_title or "").lower().split())[:48]
+            # Bilibili popular & rank share bvid; hot shares normalized title
+            key_id = f"{r.platform}::id::{r.raw_id}" if (r.raw_id and r.raw_id.startswith("BV")) else f"{r.platform}::t::{norm_title}"
+            if key_id not in by_key:
+                by_key[key_id] = r
+                boards_map[key_id] = [r.source_board]
+                key_order.append(key_id)
+            else:
+                if r.source_board not in boards_map[key_id]:
+                    boards_map[key_id].append(r.source_board)
+                prev = by_key[key_id]
+                if _signal_richness_score(r) > _signal_richness_score(prev):
+                    # Preserve low_follower_hit if either board detected it
+                    if prev.low_follower_hit and not r.low_follower_hit:
+                        r.low_follower_hit = True
+                    by_key[key_id] = r
+                elif r.low_follower_hit and not prev.low_follower_hit:
+                    prev.low_follower_hit = True
+        deduped = [(by_key[k], boards_map[k]) for k in key_order]
+    else:
+        deduped = [(r, [r.source_board]) for r in rows]
+
+    # Sort within each bucket: prefer real non-example, then richness (cover/comments), then rank
+    def _rank_key(pair: tuple[RawSignalRecord, list[str]]) -> tuple[int, int, int, int, int]:
+        s = pair[0]
+        has_comments = 1 if _parse_hot_comments_for_signal(s) else 0
+        has_cover = 1 if (s.cover_url or "").strip() else 0
+        has_body = 1 if len(clean_signal_excerpt(s.raw_excerpt or "")) >= 15 else 0
+        return (
+            0 if not s.is_example else 1,
+            -(has_comments * 2 + has_cover + has_body),
+            -(1 if s.low_follower_hit else 0),
+            s.rank if s.rank is not None else 999,
+            -int(s.observed_at.timestamp()),
+        )
+
+    deduped.sort(key=_rank_key)
+
+    if balanced and (not platform or platform == "全部"):
+        # Interleave across platforms so the homepage 3x2 strip shows multi-platform diversity
+        buckets: dict[str, list[tuple[RawSignalRecord, list[str]]]] = {}
+        for pair in deduped:
+            buckets.setdefault(pair[0].platform, []).append(pair)
+        plat_priority = ["B站", "抖音", "知乎", "百度", "微博", "澎湃热榜", "豆瓣"]
+        ordered_plats = [p for p in plat_priority if p in buckets] + [p for p in buckets if p not in plat_priority]
+        interleaved: list[tuple[RawSignalRecord, list[str]]] = []
+        idx = 0
+        while len(interleaved) < limit:
+            added_any = False
+            for p in ordered_plats:
+                if idx < len(buckets[p]):
+                    interleaved.append(buckets[p][idx])
+                    added_any = True
+                    if len(interleaved) >= limit:
+                        break
+            if not added_any:
+                break
+            idx += 1
+        final_pairs = interleaved
+    else:
+        final_pairs = deduped[:limit]
+
+    return [_serialize_rich_signal(s, boards=b) for s, b in final_pairs]
+
+
+@router.get("/projects/{project_id}/radar/signals/{signal_id}")
+def get_rich_signal_detail(project_id: str, signal_id: str, db: Session = Depends(get_db)):
+    sig = (
+        db.query(RawSignalRecord)
+        .filter(RawSignalRecord.id == signal_id, RawSignalRecord.project_id == project_id)
+        .first()
+    )
+    if not sig:
+        raise HTTPException(status_code=404, detail="热点条目不存在或不属于当前项目")
+    return _serialize_rich_signal(sig)
 
 
 @router.get("/projects/{project_id}/radar/clusters")
@@ -251,25 +488,7 @@ def list_event_clusters(
                 "l3": json.loads(cl.l3_json or "{}"),
                 "counterexamples": json.loads(cl.counterexamples_json or "[]"),
                 "unknowns": json.loads(cl.unknowns_json or "[]"),
-                "signals": [
-                    {
-                        "id": s.id,
-                        "raw_title": s.raw_title,
-                        "raw_excerpt": s.raw_excerpt,
-                        "platform": s.platform,
-                        "source_board": s.source_board,
-                        "aggregator_channel": s.aggregator_channel,
-                        "rank": s.rank,
-                        "board_length": s.board_length,
-                        "relative_position": s.relative_position,
-                        "metric_name": s.metric_name,
-                        "metric_value": s.metric_value,
-                        "metric_raw_text": s.metric_raw_text,
-                        "canonical_url": s.canonical_url,
-                        "observed_at": s.observed_at.isoformat(),
-                    }
-                    for s in sigs
-                ],
+                "signals": [_serialize_rich_signal(s) for s in sigs],
                 "updated_at": cl.updated_at.isoformat(),
             }
         )

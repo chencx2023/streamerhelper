@@ -2,6 +2,14 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
+import {
+  AgentHealthInfo,
+  AgentSkillItem,
+  CanvasGraphSummary,
+  CreatorMemoryResponse,
+  PlatformCode,
+  cnToPlatformCode,
+} from '@/lib/v3Types';
 
 export interface ProjectItem {
   id: string;
@@ -77,9 +85,21 @@ interface WorkspaceContextValue {
   accounts: AccountItem[];
   activeAccountId: string;
   activeAccount: AccountItem | null;
+  activePlatform: PlatformCode;
+  setActivePlatform: (p: PlatformCode) => void;
+  canvases: CanvasGraphSummary[];
+  refreshCanvases: (pidOverride?: string) => Promise<void>;
+  agentHealth: AgentHealthInfo | null;
+  skills: AgentSkillItem[];
+  creatorMemory: CreatorMemoryResponse | null;
+  refreshCreatorMemory: (pidOverride?: string, accOverride?: string) => Promise<void>;
   offlineMode: boolean;
   llmStatus: LlmStatusInfo | null;
   loadingContext: boolean;
+  profileDrawerOpen: boolean;
+  setProfileDrawerOpen: (open: boolean) => void;
+  settingsModalOpen: boolean;
+  setSettingsModalOpen: (open: boolean) => void;
   setActiveProjectId: (id: string) => void;
   setActiveAccountId: (id: string) => void;
   refreshWorkspace: () => Promise<void>;
@@ -93,63 +113,142 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [activeProjectId, setActiveProjectIdState] = useState<string>('');
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [activeAccountId, setActiveAccountIdState] = useState<string>('');
+  const [activePlatform, setActivePlatformState] = useState<PlatformCode>('douyin');
+  const [canvases, setCanvases] = useState<CanvasGraphSummary[]>([]);
+  const [agentHealth, setAgentHealth] = useState<AgentHealthInfo | null>(null);
+  const [skills, setSkills] = useState<AgentSkillItem[]>([]);
+  const [creatorMemory, setCreatorMemory] = useState<CreatorMemoryResponse | null>(null);
   const [offlineMode, setOfflineMode] = useState<boolean>(false);
   const [llmStatus, setLlmStatus] = useState<LlmStatusInfo | null>(null);
   const [loadingContext, setLoadingContext] = useState<boolean>(true);
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState<boolean>(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMsg[]>([]);
 
   const toast = useCallback((text: string, tone: 'info' | 'success' | 'error' = 'info') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
-    setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
+    setToasts((prev) => [...prev.slice(-1), { id, text, tone }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
+    }, 2800);
   }, []);
 
-  const loadAccounts = useCallback(async (pid: string) => {
-    if (!pid) {
-      setAccounts([]);
-      setActiveAccountIdState('');
-      return;
-    }
-    try {
-      const list = await apiFetch<AccountItem[]>(`/api/projects/${pid}/accounts`);
-      setAccounts(list);
-      const savedAcc = typeof window !== 'undefined' ? window.localStorage.getItem(`ks_acc_${pid}`) : '';
-      const valid = list.find((a) => a.id === savedAcc) || list[0];
-      setActiveAccountIdState(valid ? valid.id : '');
-    } catch {
-      setAccounts([]);
-      setActiveAccountIdState('');
+  const setActivePlatform = useCallback((p: PlatformCode) => {
+    setActivePlatformState(p);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('ks_active_platform', p);
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem('ks_active_platform') as PlatformCode | null;
+      if (saved === 'douyin' || saved === 'xiaohongshu' || saved === 'bilibili') {
+        setActivePlatformState(saved);
+      }
+    }
+  }, []);
+
+  const refreshCanvases = useCallback(
+    async (pidOverride?: string) => {
+      const pid = pidOverride ?? activeProjectId;
+      if (!pid) {
+        setCanvases([]);
+        return;
+      }
+      try {
+        const list = await apiFetch<CanvasGraphSummary[]>(`/api/projects/${pid}/canvases`);
+        setCanvases(list);
+      } catch {
+        setCanvases([]);
+      }
+    },
+    [activeProjectId]
+  );
+
+  const refreshCreatorMemory = useCallback(
+    async (pidOverride?: string, accOverride?: string) => {
+      const pid = pidOverride ?? activeProjectId;
+      const aid = accOverride ?? activeAccountId;
+      if (!pid) {
+        setCreatorMemory(null);
+        return;
+      }
+      try {
+        const qs = aid ? `?account_id=${encodeURIComponent(aid)}` : '';
+        const mem = await apiFetch<CreatorMemoryResponse>(`/api/projects/${pid}/creator-memory${qs}`);
+        setCreatorMemory(mem);
+      } catch {
+        setCreatorMemory(null);
+      }
+    },
+    [activeProjectId, activeAccountId]
+  );
+
+  const loadAccountsAndProjectData = useCallback(
+    async (pid: string) => {
+      if (!pid) {
+        setAccounts([]);
+        setActiveAccountIdState('');
+        setCanvases([]);
+        setCreatorMemory(null);
+        return;
+      }
+      try {
+        const [list, canvasList] = await Promise.all([
+          apiFetch<AccountItem[]>(`/api/projects/${pid}/accounts`),
+          apiFetch<CanvasGraphSummary[]>(`/api/projects/${pid}/canvases`).catch(() => [] as CanvasGraphSummary[]),
+        ]);
+        setAccounts(list);
+        setCanvases(canvasList);
+        const savedAcc = typeof window !== 'undefined' ? window.localStorage.getItem(`ks_acc_${pid}`) : '';
+        const valid = list.find((a) => a.id === savedAcc) || list[0];
+        const nextAccId = valid ? valid.id : '';
+        setActiveAccountIdState(nextAccId);
+        if (valid && typeof window !== 'undefined' && !window.localStorage.getItem('ks_active_platform')) {
+          setActivePlatformState(cnToPlatformCode(valid.platform));
+        }
+        await refreshCreatorMemory(pid, nextAccId);
+      } catch {
+        setAccounts([]);
+        setActiveAccountIdState('');
+        setCanvases([]);
+      }
+    },
+    [refreshCreatorMemory]
+  );
 
   const refreshWorkspace = useCallback(async () => {
     setLoadingContext(true);
     try {
-      const [projs, health] = await Promise.all([
+      const [projs, health, agHealth, skillResp] = await Promise.all([
         apiFetch<ProjectItem[]>('/api/projects'),
         apiFetch<{ offline_mode: boolean; llm_status?: LlmStatusInfo }>('/api/health'),
+        apiFetch<AgentHealthInfo>('/api/agent/health').catch(() => null),
+        apiFetch<{ skills?: AgentSkillItem[] }>('/api/agent/skills').catch(() => ({ skills: [] })),
       ]);
       setProjects(projs);
       setOfflineMode(Boolean(health.offline_mode));
       setLlmStatus(health.llm_status || null);
+      setAgentHealth(agHealth);
+      setSkills(skillResp?.skills || []);
 
       const savedProj = typeof window !== 'undefined' ? window.localStorage.getItem('ks_active_project') : '';
       const picked = projs.find((p) => p.id === savedProj) || projs[0];
       if (picked) {
         setActiveProjectIdState(picked.id);
-        await loadAccounts(picked.id);
+        await loadAccountsAndProjectData(picked.id);
       } else {
         setActiveProjectIdState('');
         setAccounts([]);
+        setCanvases([]);
       }
     } catch (e) {
-      toast(e instanceof Error ? e.message : '无法连接本地后端服务', 'error');
+      toast(e instanceof Error ? e.message : '无法连接本地服务', 'error');
     } finally {
       setLoadingContext(false);
     }
-  }, [loadAccounts, toast]);
+  }, [loadAccountsAndProjectData, toast]);
 
   useEffect(() => {
     void refreshWorkspace();
@@ -161,9 +260,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (typeof window !== 'undefined') {
         window.localStorage.setItem('ks_active_project', id);
       }
-      void loadAccounts(id);
+      void loadAccountsAndProjectData(id);
     },
-    [loadAccounts]
+    [loadAccountsAndProjectData]
   );
 
   const setActiveAccountId = useCallback(
@@ -172,8 +271,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (typeof window !== 'undefined' && activeProjectId) {
         window.localStorage.setItem(`ks_acc_${activeProjectId}`, id);
       }
+      void refreshCreatorMemory(activeProjectId, id);
     },
-    [activeProjectId]
+    [activeProjectId, refreshCreatorMemory]
   );
 
   const activeProject = projects.find((p) => p.id === activeProjectId) || null;
@@ -188,9 +288,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         accounts,
         activeAccountId,
         activeAccount,
+        activePlatform,
+        setActivePlatform,
+        canvases,
+        refreshCanvases,
+        agentHealth,
+        skills,
+        creatorMemory,
+        refreshCreatorMemory,
         offlineMode,
         llmStatus,
         loadingContext,
+        profileDrawerOpen,
+        setProfileDrawerOpen,
+        settingsModalOpen,
+        setSettingsModalOpen,
         setActiveProjectId,
         setActiveAccountId,
         refreshWorkspace,
@@ -198,11 +310,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
-      <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm" role="status" aria-live="polite">
+      <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] flex flex-col items-center gap-2 max-w-md pointer-events-none" role="status" aria-live="polite">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`ks-animate-in rounded-xl border px-4 py-3 text-xs font-medium shadow-lg backdrop-blur-md flex items-center gap-2 ${
+            className={`ks-animate-in pointer-events-auto rounded-xl border px-4 py-3 text-xs font-medium shadow-lg backdrop-blur-md flex items-center gap-2 ${
               t.tone === 'error'
                 ? 'bg-rose-50/95 border-rose-200 text-rose-900 dark:bg-rose-950/95 dark:border-rose-800 dark:text-rose-100'
                 : t.tone === 'success'

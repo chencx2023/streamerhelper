@@ -4,13 +4,16 @@ import csv
 import io
 import json
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import (
     Account,
+    CanvasGraph,
     DraftVersion,
     KanbanItem,
     MetricSnapshot,
@@ -19,11 +22,13 @@ from app.models import (
     Recommendation,
     utcnow,
 )
-from app.schemas import KanbanCreate, KanbanMove, MetricSnapshotCreate, PublishRecordCreate
+from app.schemas import KanbanCreate, KanbanMove, KanbanUpdate, MetricSnapshotCreate, PublishRecordCreate
 from app.services.kanban import (
     compare_publish_records,
     compute_eval_dashboard,
+    compute_funnel_diagnosis,
     compute_snapshot_metrics,
+    create_next_canvas_from_review,
     create_next_round_task_from_review,
     freeze_persona_snapshot,
     generate_review_diagnosis,
@@ -47,11 +52,13 @@ def list_kanban_items(project_id: str, db: Session = Depends(get_db)):
             "account_id": k.account_id,
             "recommendation_id": k.recommendation_id,
             "draft_id": k.draft_id,
+            "canvas_graph_id": k.canvas_graph_id,
             "parent_kanban_id": k.parent_kanban_id,
             "title": k.title,
             "column_status": k.column_status,
             "position": k.position,
             "platform": k.platform,
+            "cover_color": k.cover_color,
             "primary_goal": k.primary_goal,
             "hypothesis": k.hypothesis,
             "control_reference": k.control_reference,
@@ -77,6 +84,9 @@ def create_kanban_item(project_id: str, payload: KanbanCreate, db: Session = Dep
     if payload.draft_id:
         if not db.query(ProductionDraft).filter(ProductionDraft.id == payload.draft_id, ProductionDraft.project_id == project_id).first():
             raise HTTPException(status_code=404, detail="关联草稿不存在或不属于当前项目")
+    if payload.canvas_graph_id:
+        if not db.query(CanvasGraph).filter(CanvasGraph.id == payload.canvas_graph_id, CanvasGraph.project_id == project_id).first():
+            raise HTTPException(status_code=404, detail="关联画布不存在或不属于当前项目")
     if payload.parent_kanban_id:
         if not db.query(KanbanItem).filter(KanbanItem.id == payload.parent_kanban_id, KanbanItem.project_id == project_id).first():
             raise HTTPException(status_code=404, detail="父级看板任务不存在或不属于当前项目")
@@ -97,6 +107,236 @@ def move_kanban_item(project_id: str, item_id: str, payload: KanbanMove, db: Ses
     k.updated_at = utcnow()
     db.commit()
     return {"id": k.id, "column_status": k.column_status, "position": k.position}
+
+
+@router.patch("/projects/{project_id}/kanban/{item_id}")
+def update_kanban_item(project_id: str, item_id: str, payload: KanbanUpdate, db: Session = Depends(get_db)):
+    k = db.query(KanbanItem).filter(KanbanItem.id == item_id, KanbanItem.project_id == project_id).first()
+    if not k:
+        raise HTTPException(status_code=404, detail="日历卡片不存在或不属于当前项目")
+    updates = payload.model_dump(exclude_unset=True)
+    if "canvas_graph_id" in updates and updates["canvas_graph_id"]:
+        if not db.query(CanvasGraph).filter(CanvasGraph.id == updates["canvas_graph_id"], CanvasGraph.project_id == project_id).first():
+            raise HTTPException(status_code=404, detail="关联画布不存在或不属于当前项目")
+    for field_name, value in updates.items():
+        setattr(k, field_name, value)
+    k.updated_at = utcnow()
+    db.commit()
+    db.refresh(k)
+    return {
+        "id": k.id,
+        "title": k.title,
+        "column_status": k.column_status,
+        "platform": k.platform,
+        "cover_color": k.cover_color,
+        "scheduled_date": k.scheduled_date,
+        "canvas_graph_id": k.canvas_graph_id,
+        "notes": k.notes,
+    }
+
+
+class CalendarFromCanvasRequest(BaseModel):
+    account_id: str | None = None
+    column_status: Literal["idea", "to_shoot", "in_production", "published_review"] = "to_shoot"
+    scheduled_date: str = ""
+    cover_color: str = ""
+    notes: str = ""
+
+
+@router.post("/projects/{project_id}/kanban/from-canvas/{graph_id}")
+def add_canvas_to_calendar(
+    project_id: str,
+    graph_id: str,
+    payload: CalendarFromCanvasRequest,
+    db: Session = Depends(get_db),
+):
+    """One-click '加入发布计划' from a Canvas graph into the Release Calendar."""
+    graph = db.query(CanvasGraph).filter(CanvasGraph.id == graph_id, CanvasGraph.project_id == project_id).first()
+    if not graph:
+        raise HTTPException(status_code=404, detail="画布不存在或不属于当前项目")
+
+    account_id = payload.account_id or graph.account_id
+    if not account_id:
+        first_acc = (
+            db.query(Account)
+            .filter(Account.project_id == project_id)
+            .order_by(Account.created_at.asc())
+            .first()
+        )
+        if not first_acc:
+            raise HTTPException(status_code=400, detail="当前项目尚无账号，无法加入发布计划")
+        account_id = first_acc.id
+    else:
+        acc = db.query(Account).filter(Account.id == account_id, Account.project_id == project_id).first()
+        if not acc:
+            raise HTTPException(status_code=404, detail="指定账号不属于当前项目")
+
+    plat_map = {"douyin": "抖音", "xiaohongshu": "小红书", "bilibili": "B站"}
+    plat_cn = plat_map.get((graph.platform or "").lower(), graph.platform or "抖音")
+    default_color = "violet" if plat_cn == "抖音" else "rose" if plat_cn == "小红书" else "sky"
+
+    existing = (
+        db.query(KanbanItem)
+        .filter(KanbanItem.project_id == project_id, KanbanItem.canvas_graph_id == graph.id)
+        .first()
+    )
+    if existing:
+        existing.title = graph.title
+        existing.platform = plat_cn
+        if payload.scheduled_date:
+            existing.scheduled_date = payload.scheduled_date
+        if payload.cover_color:
+            existing.cover_color = payload.cover_color
+        if payload.notes:
+            existing.notes = payload.notes
+        if payload.column_status and existing.column_status != "published_review":
+            existing.column_status = payload.column_status
+        existing.updated_at = utcnow()
+        db.commit()
+        db.refresh(existing)
+        return {
+            "id": existing.id,
+            "title": existing.title,
+            "platform": existing.platform,
+            "column_status": existing.column_status,
+            "scheduled_date": existing.scheduled_date,
+            "canvas_graph_id": existing.canvas_graph_id,
+            "cover_color": existing.cover_color,
+            "already_existed": True,
+        }
+
+    item = KanbanItem(
+        project_id=project_id,
+        account_id=account_id,
+        canvas_graph_id=graph.id,
+        title=graph.title,
+        column_status=payload.column_status,
+        platform=plat_cn,
+        cover_color=payload.cover_color or default_color,
+        scheduled_date=payload.scheduled_date or utcnow().strftime("%Y-%m-%d"),
+        notes=payload.notes or "由自由画布一键加入发布计划",
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return {
+        "id": item.id,
+        "title": item.title,
+        "platform": item.platform,
+        "column_status": item.column_status,
+        "scheduled_date": item.scheduled_date,
+        "canvas_graph_id": item.canvas_graph_id,
+        "cover_color": item.cover_color,
+        "already_existed": False,
+    }
+
+
+class QuickPublishMetricsRequest(BaseModel):
+    window_label: Literal["24h", "72h", "7d", "30d"] = "72h"
+    impressions: int | None = Field(default=None, ge=0)
+    views: int | None = Field(default=None, ge=0)
+    likes: int | None = Field(default=None, ge=0)
+    comments: int | None = Field(default=None, ge=0)
+    completion_rate: float | None = Field(default=None, ge=0.0, le=100.0)
+    retention_3s_rate: float | None = Field(default=None, ge=0.0, le=100.0)
+    new_followers: int | None = Field(default=None, ge=0)
+    saves: int | None = Field(default=None, ge=0)
+    actual_title: str | None = None
+    platform: str | None = None
+
+
+@router.post("/projects/{project_id}/kanban/{item_id}/quick-publish")
+def quick_publish_and_record_metrics(
+    project_id: str,
+    item_id: str,
+    payload: QuickPublishMetricsRequest,
+    db: Session = Depends(get_db),
+):
+    """Streamlined calendar publish + 4-layer funnel metric save with automatic immutable persona snapshot."""
+    k = db.query(KanbanItem).filter(KanbanItem.id == item_id, KanbanItem.project_id == project_id).first()
+    if not k:
+        raise HTTPException(status_code=404, detail="日历卡片不存在或不属于当前项目")
+
+    pub = (
+        db.query(PublishRecord)
+        .filter(PublishRecord.project_id == project_id, PublishRecord.kanban_item_id == k.id)
+        .order_by(PublishRecord.publish_date.desc())
+        .first()
+    )
+    if not pub:
+        acc = db.query(Account).filter(Account.id == k.account_id, Account.project_id == project_id).first()
+        if not acc:
+            acc = db.query(Account).filter(Account.project_id == project_id).first()
+        if not acc:
+            raise HTTPException(status_code=400, detail="当前项目尚无可用账号")
+        frozen = freeze_persona_snapshot(acc)
+        pub = PublishRecord(
+            project_id=project_id,
+            account_id=acc.id,
+            kanban_item_id=k.id,
+            recommendation_id=k.recommendation_id,
+            publish_date=utcnow(),
+            platform=(payload.platform or k.platform or "抖音"),
+            format_type="自由画布实拍",
+            actual_title=(payload.actual_title or k.title).strip()[:240],
+            hypothesis=k.hypothesis or "",
+            primary_goal=k.primary_goal or "followers",
+            attribution_scope="per_video",
+            persona_snapshot_json=json.dumps(frozen, ensure_ascii=False),
+        )
+        db.add(pub)
+        db.flush()
+
+    k.column_status = "published_review"
+    if not k.scheduled_date:
+        k.scheduled_date = utcnow().strftime("%Y-%m-%d")
+    k.updated_at = utcnow()
+
+    snap = (
+        db.query(MetricSnapshot)
+        .filter(MetricSnapshot.publish_record_id == pub.id, MetricSnapshot.window_label == payload.window_label)
+        .first()
+    )
+    if snap:
+        snap.impressions = payload.impressions
+        snap.views = payload.views
+        snap.likes = payload.likes
+        snap.comments = payload.comments
+        snap.valid_discussions = payload.comments
+        snap.completion_rate = payload.completion_rate
+        snap.retention_3s_rate = payload.retention_3s_rate
+        snap.new_followers = payload.new_followers
+        snap.saves = payload.saves
+        snap.is_window_complete = True
+        snap.recorded_at = utcnow()
+        snap.source_note = "发布日历快速复盘录入"
+    else:
+        snap = MetricSnapshot(
+            project_id=project_id,
+            publish_record_id=pub.id,
+            window_label=payload.window_label,
+            is_window_complete=True,
+            impressions=payload.impressions,
+            views=payload.views,
+            likes=payload.likes,
+            comments=payload.comments,
+            valid_discussions=payload.comments,
+            completion_rate=payload.completion_rate,
+            retention_3s_rate=payload.retention_3s_rate,
+            new_followers=payload.new_followers,
+            saves=payload.saves,
+            source_note="发布日历快速复盘录入",
+        )
+        db.add(snap)
+
+    db.commit()
+    db.refresh(pub)
+    diagnosis = compute_funnel_diagnosis(db, project_id, pub.id, window_label=payload.window_label)
+    return {
+        "publish_id": pub.id,
+        "kanban_item_id": k.id,
+        "diagnosis": diagnosis,
+    }
 
 
 @router.delete("/projects/{project_id}/kanban/{item_id}")
@@ -350,6 +590,47 @@ def compare_reviews_endpoint(
 def get_review_diagnosis(project_id: str, publish_id: str, window_label: str = "72h", db: Session = Depends(get_db)):
     try:
         return generate_review_diagnosis(db, project_id, publish_id, window_label=window_label)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/review/{publish_id}/funnel-diagnosis")
+def get_funnel_review_diagnosis(
+    project_id: str,
+    publish_id: str,
+    window_label: str | None = None,
+    db: Session = Depends(get_db),
+):
+    try:
+        return compute_funnel_diagnosis(db, project_id, publish_id, window_label=window_label)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class NextCanvasRequest(BaseModel):
+    optimization_focus: str = Field(..., min_length=2, max_length=600)
+    title: str | None = Field(default=None, max_length=240)
+    platform: str | None = None
+    create_calendar_card: bool = True
+
+
+@router.post("/projects/{project_id}/review/{publish_id}/next-canvas")
+def create_next_canvas_endpoint(
+    project_id: str,
+    publish_id: str,
+    payload: NextCanvasRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        return create_next_canvas_from_review(
+            db,
+            project_id,
+            publish_id,
+            optimization_focus=payload.optimization_focus,
+            title=payload.title,
+            platform=payload.platform,
+            create_calendar_card=payload.create_calendar_card,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

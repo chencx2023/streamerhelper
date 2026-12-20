@@ -15,13 +15,15 @@ venv/
 .ruff_cache/
 *.egg-info/
 
-# Node / Next.js / Playwright
+# Node / Next.js / Playwright / DSH
 frontend/node_modules/
 frontend/.next/
 frontend/out/
 frontend/tsconfig.tsbuildinfo
 frontend/test-results/
 frontend/playwright-report/
+dsh-workspace/node_modules/
+dsh-workspace/.dsh-home/
 node_modules/
 
 # Runtime data, SQLite databases, backups, logs & generated artifacts
@@ -32,6 +34,7 @@ data/runtime.json
 data/backups/
 data/logs/
 data/e2e_screenshots/
+data/video_keyframes/
 data/replay_archive/
 data/.llm_vault.json
 data/.llm_vault.key

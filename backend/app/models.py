@@ -253,6 +253,13 @@ class RawSignalRecord(Base):
     license_scope = Column(String(60), default="public_reference")
     raw_title = Column(Text, nullable=False)
     raw_excerpt = Column(Text, default="")
+    cover_url = Column(String(600), default="", nullable=False)
+    hot_comments_json = Column(Text, default="[]", nullable=False)
+    summary_one_liner = Column(Text, default="", nullable=False)
+    low_follower_hit = Column(Boolean, default=False, nullable=False, index=True)
+    engagement_ratio = Column(Float, nullable=True)
+    category_tag = Column(String(80), default="", nullable=False)
+    angles_json = Column(Text, default="[]", nullable=False)
     content_hash = Column(String(64), default="", index=True)
     is_example = Column(Boolean, default=False, nullable=False)  # 教学算例标记，不混入实时榜单
     cluster_id = Column(String(40), ForeignKey("event_clusters.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -583,12 +590,14 @@ class KanbanItem(Base):
     account_id = Column(String(40), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True)
     recommendation_id = Column(String(40), ForeignKey("recommendations.id", ondelete="SET NULL"), nullable=True)
     draft_id = Column(String(40), ForeignKey("production_drafts.id", ondelete="SET NULL"), nullable=True)
+    canvas_graph_id = Column(String(40), ForeignKey("canvas_graphs.id", ondelete="SET NULL"), nullable=True, index=True)
     parent_kanban_id = Column(String(40), ForeignKey("kanban_items.id", ondelete="SET NULL"), nullable=True)
     title = Column(String(240), nullable=False)
     column_status = Column(String(30), default="idea", nullable=False, index=True)
     # idea (灵感储备) / to_shoot (待拍摄) / in_production (制作中) / published_review (已发布复盘)
     position = Column(Integer, default=0, nullable=False)
     platform = Column(String(40), default="抖音")
+    cover_color = Column(String(40), default="", nullable=False)
     primary_goal = Column(String(40), default="followers")
     hypothesis = Column(Text, default="")
     control_reference = Column(Text, default="")  # 对照说明
@@ -643,6 +652,10 @@ class MetricSnapshot(Base):
     # None 表示未知/未填，0 表示真实为零
     impressions = Column(Integer, nullable=True)
     views = Column(Integer, nullable=True)
+    likes = Column(Integer, nullable=True)
+    comments = Column(Integer, nullable=True)
+    completion_rate = Column(Float, nullable=True)  # 完播率百分比 (0~100)
+    retention_3s_rate = Column(Float, nullable=True)  # 前3秒留存率百分比 (0~100)
     new_followers = Column(Integer, nullable=True)
     account_daily_new_followers = Column(Integer, nullable=True)
     saves = Column(Integer, nullable=True)
@@ -759,4 +772,49 @@ class SystemSetting(Base):
 
     key = Column(String(80), primary_key=True)
     value = Column(Text, default="", nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+# ============================================================================
+# 7. V3 自由缩放节点画布（@xyflow/react + DSH 实时协作）
+# ============================================================================
+
+
+class CanvasGraph(Base):
+    """自由缩放分镜画布，绑定专属 DSH 会话与版本同步"""
+
+    __tablename__ = "canvas_graphs"
+
+    id = Column(String(40), primary_key=True, default=lambda: gen_id("cvg"))
+    project_id = Column(String(40), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(String(40), ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True, index=True)
+    title = Column(String(240), default="未命名创作画布", nullable=False)
+    platform = Column(String(40), default="douyin", nullable=False)  # douyin / xiaohongshu / bilibili
+    dsh_session_id = Column(String(120), default="", nullable=False, index=True)
+    nodes_json = Column(Text, default="[]", nullable=False)
+    edges_json = Column(Text, default="[]", nullable=False)
+    viewport_json = Column(Text, default='{"x": 0, "y": 0, "zoom": 1}', nullable=False)
+    version = Column(Integer, default=1, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class VideoReference(Base):
+    """V3 爆款复刻 / 提文案 & 看片拆解对标学习库"""
+
+    __tablename__ = "video_references"
+
+    id = Column(String(40), primary_key=True, default=lambda: gen_id("vref"))
+    project_id = Column(String(40), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    platform = Column(String(40), default="B站", nullable=False, index=True)
+    url = Column(String(600), default="", nullable=False)
+    author_name = Column(String(120), default="", nullable=False)
+    title = Column(String(240), default="", nullable=False)
+    cover_url = Column(String(600), default="", nullable=False)
+    duration_sec = Column(Integer, nullable=True)
+    transcript_json = Column(Text, default="{}", nullable=False)
+    keyframe_grid_path = Column(String(500), default="", nullable=False)
+    style_analysis_json = Column(Text, default="{}", nullable=False)
+    is_saved = Column(Boolean, default=True, nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

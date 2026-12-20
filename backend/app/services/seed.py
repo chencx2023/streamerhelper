@@ -22,6 +22,7 @@ from app.models import (
     PublishRecord,
     RawSignalRecord,
     SeriesColumn,
+    VideoReference,
     WatchSubscription,
     utcnow,
 )
@@ -679,9 +680,9 @@ def ensure_demo_project(db: Session) -> Project:
     )
 
     # Demo Kanban & 2 demo publish records (Example 4: A 100k views +20 followers vs B 10k views +30 followers)
-    k1 = KanbanItem(id="kbn_demo_1", project_id=demo.id, account_id=acc_career.id, title="【示例复盘甲】泛职场焦虑吐槽（10万播/+20粉）", column_status="published_review", platform="抖音", primary_goal="followers", hypothesis="泛职场情绪能拉高播放，测试千播涨粉效率")
-    k2 = KanbanItem(id="kbn_demo_2", project_id=demo.id, account_id=acc_career.id, title="【示例复盘乙】一张纸圈55格算两个offer（1万播/+30粉）", column_status="published_review", platform="抖音", primary_goal="followers", hypothesis="具体处境+纸笔算法虽然播量更小，但每千播涨粉更高")
-    k3 = KanbanItem(id="kbn_demo_3", project_id=demo.id, account_id=acc_tutorial.id, draft_id=d2.id, title="同一客户多次填表只留最新一次（3行样例）", column_status="to_shoot", platform="小红书", primary_goal="saves", hypothesis="3行防错样例带动高收藏率")
+    k1 = KanbanItem(id="kbn_demo_1", project_id=demo.id, account_id=acc_career.id, title="【示例复盘甲】泛职场焦虑吐槽（10万播/+20粉）", column_status="published_review", platform="抖音", cover_color="violet", scheduled_date=(now - timedelta(days=5)).strftime("%Y-%m-%d"), primary_goal="followers", hypothesis="泛职场情绪能拉高播放，测试千播涨粉效率")
+    k2 = KanbanItem(id="kbn_demo_2", project_id=demo.id, account_id=acc_career.id, title="【示例复盘乙】一张纸圈55格算两个offer（1万播/+30粉）", column_status="published_review", platform="抖音", cover_color="emerald", scheduled_date=(now - timedelta(days=3)).strftime("%Y-%m-%d"), primary_goal="followers", hypothesis="具体处境+纸笔算法虽然播量更小，但每千播涨粉更高")
+    k3 = KanbanItem(id="kbn_demo_3", project_id=demo.id, account_id=acc_tutorial.id, draft_id=d2.id, title="同一客户多次填表只留最新一次（3行样例）", column_status="to_shoot", platform="小红书", cover_color="rose", scheduled_date=(now + timedelta(days=1)).strftime("%Y-%m-%d"), primary_goal="saves", hypothesis="3行防错样例带动高收藏率")
     db.add_all([k1, k2, k3])
     db.flush()
 
@@ -727,9 +728,75 @@ def ensure_demo_project(db: Session) -> Project:
 
     db.add_all(
         [
-            MetricSnapshot(project_id=demo.id, publish_record_id=p1.id, window_label="72h", is_window_complete=True, views=100000, new_followers=20, account_daily_new_followers=45, saves=280, source_note="演示样例（教学复盘反转）"),
-            MetricSnapshot(project_id=demo.id, publish_record_id=p2.id, window_label="72h", is_window_complete=True, views=10000, new_followers=30, account_daily_new_followers=38, saves=420, source_note="演示样例（教学复盘反转）"),
+            MetricSnapshot(project_id=demo.id, publish_record_id=p1.id, window_label="72h", is_window_complete=True, impressions=420000, views=100000, likes=1900, comments=86, completion_rate=31.5, new_followers=20, account_daily_new_followers=45, saves=280, source_note="演示样例（教学复盘反转）"),
+            MetricSnapshot(project_id=demo.id, publish_record_id=p2.id, window_label="72h", is_window_complete=True, impressions=58000, views=10000, likes=520, comments=64, completion_rate=44.2, new_followers=30, account_daily_new_followers=38, saves=420, source_note="演示样例（教学复盘反转）"),
         ]
+    )
+
+    from app.services.video_analyzer import analyze_video_skeleton
+
+    demo_transcript = (
+        "两千块买你每个月五十五个小时，你卖不卖？先别急着看月薪数字，拿出一张白纸跟我算这笔账。\n"
+        "很多人选 offer 只看税前多两千，但每天多通勤两小时半，一个月 22 天就多耗掉 55 个小时。\n"
+        "结果一除你会发现，这多出来的两千块折合时薪只有 36 块 3，比你原来的时薪还低一大截！\n"
+        "你手上最近有没有纠结的选择？把通勤时间和差价报在评论区，下期我加上加班频率继续帮大家算。"
+    )
+    demo_style = analyze_video_skeleton(
+        title="【示例拆解】一张白纸算清两个 Offer 真实时薪：多拿 2000 反而亏了？",
+        platform="B站",
+        duration_sec=52,
+        transcript_text=demo_transcript,
+        segments=[
+            {"start_sec": 0.0, "end_sec": 3.5, "text": "两千块买你每个月五十五个小时，你卖不卖？"},
+            {"start_sec": 3.5, "end_sec": 18.0, "text": "很多人选 offer 只看税前多两千，但每天多通勤两小时半，一个月就多耗掉 55 个小时。"},
+            {"start_sec": 18.0, "end_sec": 38.0, "text": "结果一除你会发现，多出来的两千块折合时薪只有 36 块 3，比原来还低一大截！"},
+            {"start_sec": 38.0, "end_sec": 52.0, "text": "把你的通勤时间和差价报在评论区，下期加上加班频率继续帮大家算。"},
+        ],
+        hot_comments=[
+            {"text": "看到 55 小时那一秒直接破防，原来我每天通勤都在倒贴", "likes": 1280, "author": "打工人阿木"},
+            {"text": "白纸画格子比干讲道理直观十倍，建议出租房通勤版！", "likes": 640, "author": "小陈算账"},
+        ],
+        tags=["职场避坑", "算账反差", "口播模板"],
+        stats={"views": 245000, "views_text": "24.5万播放", "likes": 18600, "low_follower_hit": True},
+        transcript_source="bilibili_subtitle",
+    )
+    db.add(
+        VideoReference(
+            id="vref_demo_offer_skeleton",
+            project_id=demo.id,
+            platform="B站",
+            url="https://www.bilibili.com/video/BV1demoOffer01",
+            author_name="纸笔算账示范号",
+            title="【示例拆解】一张白纸算清两个 Offer 真实时薪：多拿 2000 反而亏了？",
+            cover_url="",
+            duration_sec=52,
+            transcript_json=json.dumps(
+                {
+                    "text": demo_transcript,
+                    "segments": [
+                        {"start_sec": 0.0, "end_sec": 3.5, "text": "两千块买你每个月五十五个小时，你卖不卖？"},
+                        {"start_sec": 3.5, "end_sec": 18.0, "text": "很多人选 offer 只看税前多两千，但每天多通勤两小时半，一个月就多耗掉 55 个小时。"},
+                        {"start_sec": 18.0, "end_sec": 38.0, "text": "结果一除你会发现，多出来的两千块折合时薪只有 36 块 3，比原来还低一大截！"},
+                        {"start_sec": 38.0, "end_sec": 52.0, "text": "把你的通勤时间和差价报在评论区，下期加上加班频率继续帮大家算。"},
+                    ],
+                    "source": "bilibili_subtitle",
+                    "source_label": "内置爆款拆解示范",
+                    "description": "展示如何用 0~3 秒反常识数字钩子 + 白纸算账反转完成高互动口播。",
+                    "tags": ["职场避坑", "算账反差", "口播模板"],
+                    "hot_comments": [
+                        {"text": "看到 55 小时那一秒直接破防，原来我每天通勤都在倒贴", "likes": 1280, "author": "打工人阿木"},
+                        {"text": "白纸画格子比干讲道理直观十倍，建议出租房通勤版！", "likes": 640, "author": "小陈算账"},
+                    ],
+                    "stats": {"views": 245000, "views_text": "24.5万播放", "likes": 18600, "low_follower_hit": True},
+                    "degraded_reason": "",
+                    "warnings": [],
+                },
+                ensure_ascii=False,
+            ),
+            keyframe_grid_path="",
+            style_analysis_json=json.dumps(demo_style, ensure_ascii=False),
+            is_saved=True,
+        )
     )
 
     db.add(

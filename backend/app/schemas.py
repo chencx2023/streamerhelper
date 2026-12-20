@@ -112,6 +112,7 @@ class AssetCreate(BaseModel):
         "audience_quote",
         "location",
         "prepped_recording",
+        "canvas_reference",
     ] = "story"
     title: str = Field(..., min_length=1, max_length=200)
     content: str = Field(..., min_length=1)
@@ -326,16 +327,30 @@ class KanbanCreate(BaseModel):
     account_id: str
     recommendation_id: str | None = None
     draft_id: str | None = None
+    canvas_graph_id: str | None = None
     parent_kanban_id: str | None = None
     title: str = Field(..., min_length=1, max_length=240)
     column_status: Literal["idea", "to_shoot", "in_production", "published_review"] = "idea"
     platform: str = "抖音"
+    cover_color: str = ""
     primary_goal: str = "followers"
     hypothesis: str = ""
     control_reference: str = ""
     changed_variable: str = ""
     scheduled_date: str = ""
     notes: str = ""
+
+
+class KanbanUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    column_status: Literal["idea", "to_shoot", "in_production", "published_review"] | None = None
+    platform: str | None = None
+    cover_color: str | None = None
+    scheduled_date: str | None = None
+    canvas_graph_id: str | None = None
+    notes: str | None = None
+    changed_variable: str | None = None
+    hypothesis: str | None = None
 
 
 class KanbanMove(BaseModel):
@@ -369,6 +384,10 @@ class MetricSnapshotCreate(BaseModel):
     is_window_complete: bool = True
     impressions: int | None = Field(default=None, ge=0)
     views: int | None = Field(default=None, ge=0)
+    likes: int | None = Field(default=None, ge=0)
+    comments: int | None = Field(default=None, ge=0)
+    completion_rate: float | None = Field(default=None, ge=0.0, le=100.0)
+    retention_3s_rate: float | None = Field(default=None, ge=0.0, le=100.0)
     new_followers: int | None = Field(default=None, ge=0)
     account_daily_new_followers: int | None = Field(default=None, ge=0)
     saves: int | None = Field(default=None, ge=0)

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app import db as app_db
-from app.routers import assets, decisions, kanban, projects, radar, settings as settings_router, studio, vault
+from app.routers import agent, assets, canvases, decisions, kanban, projects, radar, settings as settings_router, studio, vault, videos
 from app.services.seed import ensure_demo_project
 
 
@@ -71,4 +71,7 @@ app.include_router(vault.router)
 app.include_router(decisions.router)
 app.include_router(studio.router)
 app.include_router(kanban.router)
+app.include_router(canvases.router)
+app.include_router(videos.router)
+app.include_router(agent.router)
 app.include_router(settings_router.router)
