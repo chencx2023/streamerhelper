@@ -1,0 +1,78 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 99%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --primary: 239 84% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 14% 96%;
+    --secondary-foreground: 222 47% 15%;
+    --muted: 220 14% 95%;
+    --muted-foreground: 215 16% 45%;
+    --accent: 220 14% 94%;
+    --accent-foreground: 222 47% 11%;
+    --border: 220 13% 89%;
+    --input: 220 13% 86%;
+    --ring: 239 84% 60%;
+  }
+
+  .dark {
+    --background: 224 20% 8%;
+    --foreground: 210 20% 95%;
+    --card: 224 18% 11%;
+    --card-foreground: 210 20% 95%;
+    --primary: 239 84% 67%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 223 16% 16%;
+    --secondary-foreground: 210 20% 92%;
+    --muted: 223 15% 15%;
+    --muted-foreground: 215 15% 65%;
+    --accent: 223 16% 19%;
+    --accent-foreground: 210 20% 96%;
+    --border: 223 14% 21%;
+    --input: 223 14% 24%;
+    --ring: 239 84% 67%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  }
+}
+
+.ks-card {
+  @apply rounded-lg border bg-card text-card-foreground shadow-sm;
+}
+
+.ks-btn {
+  @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+.ks-btn-primary {
+  @apply ks-btn bg-primary text-primary-foreground hover:opacity-90;
+}
+
+.ks-btn-secondary {
+  @apply ks-btn bg-secondary text-secondary-foreground hover:bg-accent border;
+}
+
+.ks-btn-ghost {
+  @apply ks-btn hover:bg-accent text-foreground;
+}
+
+.ks-input {
+  @apply w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring;
+}
+
+.ks-badge {
+  @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
+}

@@ -1,0 +1,40 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+backend/.venv/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / Next.js / Playwright
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/tsconfig.tsbuildinfo
+frontend/test-results/
+frontend/playwright-report/
+node_modules/
+
+# Runtime data, SQLite databases, backups, logs & generated artifacts
+data/kernelstudio.db
+data/kernelstudio.db-shm
+data/kernelstudio.db-wal
+data/runtime.json
+data/backups/
+data/logs/
+data/e2e_screenshots/
+data/replay_archive/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

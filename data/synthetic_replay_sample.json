@@ -1,0 +1,6 @@
+﻿[
+  {"day":"2025-12-21","platform":"weibo","item_id":"already10","title":"首轮已在前十","rank_history":[{"round_index":1,"timestamp":"2025-12-21T09:00:00+00:00","rank":4}]},
+  {"day":"2025-12-21","platform":"weibo","item_id":"riser1","title":"提前攀升样本","rank_history":[{"round_index":1,"timestamp":"2025-12-21T09:00:00+00:00","rank":28},{"round_index":2,"timestamp":"2025-12-21T10:00:00+00:00","rank":19},{"round_index":3,"timestamp":"2025-12-21T12:30:00+00:00","rank":8}]},
+  {"day":"2025-12-21","platform":"weibo","item_id":"steady1","title":"中位样本","rank_history":[{"round_index":1,"timestamp":"2025-12-21T09:00:00+00:00","rank":15},{"round_index":2,"timestamp":"2025-12-21T10:00:00+00:00","rank":14},{"round_index":3,"timestamp":"2025-12-21T12:30:00+00:00","rank":16}]},
+  {"day":"2025-12-21","platform":"weibo","item_id":"low1","title":"低位样本","rank_history":[{"round_index":1,"timestamp":"2025-12-21T09:00:00+00:00","rank":42},{"round_index":2,"timestamp":"2025-12-21T10:00:00+00:00","rank":41},{"round_index":3,"timestamp":"2025-12-21T12:30:00+00:00","rank":45}]}
+]
