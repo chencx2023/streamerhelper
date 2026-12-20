@@ -165,6 +165,124 @@ def build_three_layer_analysis(
         "l3": l3,
         "counterexamples": counterexamples,
         "unknowns": unknowns,
+        "generation_mode": "local_rules",
+    }
+
+
+async def build_three_layer_analysis_smart(
+    db: Session,
+    project_id: str,
+    title: str,
+    excerpt: str = "",
+    platform: str = "手动投喂",
+    source_board: str = "manual_paste",
+    has_comments: bool = False,
+    is_example: bool = False,
+    force_llm: bool = False,
+) -> dict[str, Any]:
+    """
+    三层剥洋葱拆解（真 LLM 优先，无 Key 或异常时自动回退本地规则模板）：
+    - 传入标题、正文摘要与高赞热评（如有），调用 `three_layer_kernel_extract` 提炼表层梗/半衰期、旧规训vs新共识冲突与底层常青情绪母题。
+    - 自动批量导入/初始化时跳过 is_example；用户手动触发「AI 深度拆解」时传 force_llm=True 始终调用真大模型。
+    """
+    from app.services.llm import ThreeLayerKernelSchema, is_live_llm_configured, run_structured_step
+
+    fallback = lambda: build_three_layer_analysis(  # noqa: E731
+        title=title,
+        excerpt=excerpt,
+        platform=platform,
+        source_board=source_board,
+        has_comments=has_comments,
+        is_example=is_example,
+    )
+    if (is_example and not force_llm) or not is_live_llm_configured(db):
+        return fallback()
+
+    user_prompt = json.dumps(
+        {
+            "title": title,
+            "platform": platform,
+            "source_board": source_board,
+            "has_comments": has_comments,
+            "excerpt_and_hot_comments": excerpt[:1400] if excerpt else "（当前仅观测到标题，无正文或评论）",
+            "rules": {
+                "if_has_comments_false": "严禁声称已分析评论区原话",
+                "if_no_multi_snapshots": "remaining_window_note 严禁编造具体还剩几天",
+                "if_practical_tutorial": "属于实用操作教程时，L2 写实用操作卡点，不强行编造价值观对立",
+            },
+        },
+        ensure_ascii=False,
+    )
+    res = await run_structured_step(
+        db=db,
+        project_id=project_id,
+        step_name="three_layer_kernel_extract",
+        user_prompt=user_prompt,
+        schema_cls=ThreeLayerKernelSchema,
+        local_fallback_fn=fallback,
+    )
+    data = dict(res["data"])
+    l1 = dict(data.get("l1") or {})
+    l1["is_example"] = is_example
+    if not has_comments:
+        infs = list(l1.get("title_only_inferences") or [])
+        if not any("评论区" in x for x in infs):
+            infs.append("未采集评论区原话，不声称已分析评论区情绪")
+        l1["title_only_inferences"] = infs
+    data["l1"] = l1
+    data["generation_mode"] = res.get("mode", "local_rules")
+    data["fallback_scope"] = res.get("fallback_scope", "")
+    return data
+
+
+async def reanalyze_cluster_with_llm(db: Session, project_id: str, cluster: Any) -> dict[str, Any]:
+    """Re-run three-layer kernel extraction on an existing EventCluster using live LLM (or local fallback)."""
+    from app.models import RawSignalRecord
+
+    sigs = (
+        db.query(RawSignalRecord)
+        .filter(RawSignalRecord.cluster_id == cluster.id, RawSignalRecord.project_id == project_id)
+        .order_by(RawSignalRecord.observed_at.desc())
+        .all()
+    )
+    excerpts = [s.raw_excerpt.strip() for s in sigs if (s.raw_excerpt or "").strip()]
+    combined_excerpt = "\n---\n".join(excerpts[:3])[:1500]
+    has_comments = any("[高赞热评]" in ex or "热评" in ex for ex in excerpts)
+    platform = sigs[0].platform if sigs else "综合"
+    source_board = sigs[0].source_board if sigs else "cluster"
+
+    analysis = await build_three_layer_analysis_smart(
+        db=db,
+        project_id=project_id,
+        title=cluster.title,
+        excerpt=combined_excerpt,
+        platform=platform,
+        source_board=source_board,
+        has_comments=has_comments,
+        is_example=bool(cluster.is_example),
+        force_llm=True,
+    )
+    cluster.entities_json = json.dumps(analysis.get("entities", []), ensure_ascii=False)
+    cluster.amateur_friendly = bool(analysis.get("amateur_friendly", True))
+    cluster.celebrity_downweighted = bool(analysis.get("celebrity_downweighted", False))
+    if analysis.get("lifecycle") and cluster.lifecycle in ("unknown", "new"):
+        cluster.lifecycle = analysis["lifecycle"]
+    cluster.l1_json = json.dumps(analysis["l1"], ensure_ascii=False)
+    cluster.l2_json = json.dumps(analysis["l2"], ensure_ascii=False)
+    cluster.l3_json = json.dumps(analysis["l3"], ensure_ascii=False)
+    cluster.counterexamples_json = json.dumps(analysis.get("counterexamples", []), ensure_ascii=False)
+    cluster.unknowns_json = json.dumps(analysis.get("unknowns", []), ensure_ascii=False)
+    cluster.updated_at = utcnow()
+    db.commit()
+    return {
+        "cluster_id": cluster.id,
+        "generation_mode": analysis.get("generation_mode", "local_rules"),
+        "fallback_scope": analysis.get("fallback_scope", ""),
+        "l1": analysis["l1"],
+        "l2": analysis["l2"],
+        "l3": analysis["l3"],
+        "counterexamples": analysis.get("counterexamples", []),
+        "unknowns": analysis.get("unknowns", []),
     }
 
 

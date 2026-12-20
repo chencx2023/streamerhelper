@@ -727,7 +727,7 @@ class LlmConfig(Base):
     has_key = Column(Boolean, default=False, nullable=False)
     daily_budget_usd = Column(Float, default=2.0, nullable=False)
     per_task_budget_usd = Column(Float, default=0.3, nullable=False)
-    timeout_seconds = Column(Float, default=30.0, nullable=False)
+    timeout_seconds = Column(Float, default=60.0, nullable=False)
     capabilities_json = Column(Text, default='{"text": false, "structured": false, "streaming": false}')
     last_tested_at = Column(DateTime(timezone=True), nullable=True)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

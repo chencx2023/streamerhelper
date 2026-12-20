@@ -73,13 +73,13 @@ DEFAULT_SOURCES: list[dict[str, Any]] = [
     },
     {
         "id": "zhihu_hot",
-        "display_name": "知乎热榜",
+        "display_name": "知乎热榜（公开接口）",
         "platform": "知乎",
         "board_type": "热榜",
         "adapter_type": "zhihu_hot",
-        "capabilities": ["qa_board", "rank_snapshot"],
-        "license_note": "公开热榜问题与热度文本，缺授权时提示手动导入",
-        "auth_conditions": "公开只读接口，遇风控自动降级并保留缓存",
+        "capabilities": ["qa_board", "rank_snapshot", "excerpt_enrichment"],
+        "license_note": "优先调用公开无鉴权知乎热榜接口，遇站点风控自动回退至公开澎湃热榜",
+        "auth_conditions": "公开只读接口，限速退避且绝不绕过登录墙",
         "available_fields": ["raw_id", "raw_title", "raw_excerpt", "rank", "metric_raw_text(detail_text)"],
     },
     {
@@ -395,6 +395,52 @@ class BilibiliHotCollector(BaseCollector):
         return items, now
 
 
+async def _enrich_bilibili_hot_comments(
+    client: httpx.AsyncClient,
+    items: list[NormalizedSignalItem],
+    headers: dict[str, str],
+    top_n: int = 10,
+    comments_per_video: int = 5,
+    timeout: float = 4.5,
+) -> None:
+    """Lightweight top-5 liked comments enrichment for top-10 Bilibili video candidates."""
+    sem = asyncio.Semaphore(4)
+
+    async def _fetch_one(it: NormalizedSignalItem) -> None:
+        aid = it.extra.get("aid")
+        if not aid:
+            return
+        async with sem:
+            try:
+                resp = await client.get(
+                    f"https://api.bilibili.com/x/v2/reply?type=1&oid={aid}&sort=2&ps={comments_per_video}",
+                    headers=headers,
+                    timeout=min(timeout, 4.5),
+                )
+                if resp.status_code != 200:
+                    return
+                payload = resp.json()
+                if payload.get("code") != 0:
+                    return
+                replies = (payload.get("data") or {}).get("replies") or []
+                snippets: list[str] = []
+                for rep in replies[:comments_per_video]:
+                    msg = " ".join(str((rep.get("content") or {}).get("message") or "").split())
+                    if not msg:
+                        continue
+                    likes = rep.get("like") or 0
+                    snippets.append(f"(赞{likes}) {msg[:85]}")
+                if snippets:
+                    prefix = f"{it.raw_excerpt.strip()} " if it.raw_excerpt.strip() else ""
+                    it.raw_excerpt = f"{prefix}[高赞热评] " + " | ".join(snippets)
+                    it.raw_excerpt = it.raw_excerpt[:1200]
+                    it.extra["has_comments"] = True
+            except Exception:
+                return
+
+    await asyncio.gather(*[_fetch_one(it) for it in items[:top_n]])
+
+
 class BilibiliPopularCollector(BaseCollector):
     source_id = "bilibili_popular"
     domain = "api.bilibili.com"
@@ -407,34 +453,36 @@ class BilibiliPopularCollector(BaseCollector):
             resp = await client.get(url, headers=headers)
             resp.raise_for_status()
             data = resp.json()
-        raw_list = (data.get("data") or {}).get("list") or []
-        now = utcnow()
-        board_len = len(raw_list)
-        items: list[NormalizedSignalItem] = []
-        for idx, row in enumerate(raw_list, start=1):
-            bvid = str(row.get("bvid") or row.get("aid") or idx)
-            stat = row.get("stat") or {}
-            pub = row.get("pubdate")
-            pub_dt = datetime.fromtimestamp(pub, tz=timezone.utc) if isinstance(pub, (int, float)) else None
-            items.append(
-                NormalizedSignalItem(
-                    platform="B站",
-                    source_board="bilibili_popular",
-                    aggregator_channel="bilibili_direct",
-                    raw_id=bvid,
-                    raw_title=str(row.get("title") or "").strip(),
-                    raw_excerpt=str(row.get("desc") or "")[:200],
-                    canonical_url=f"https://www.bilibili.com/video/{bvid}",
-                    author_id=str((row.get("owner") or {}).get("name") or ""),
-                    published_at=pub_dt,
-                    upstream_updated_at=now,
-                    board_length=board_len,
-                    rank=idx,
-                    metric_name="view",
-                    metric_unit="播放",
-                    metric_value=_safe_float(stat.get("view")),
+            raw_list = (data.get("data") or {}).get("list") or []
+            now = utcnow()
+            board_len = len(raw_list)
+            items: list[NormalizedSignalItem] = []
+            for idx, row in enumerate(raw_list, start=1):
+                bvid = str(row.get("bvid") or row.get("aid") or idx)
+                stat = row.get("stat") or {}
+                pub = row.get("pubdate")
+                pub_dt = datetime.fromtimestamp(pub, tz=timezone.utc) if isinstance(pub, (int, float)) else None
+                items.append(
+                    NormalizedSignalItem(
+                        platform="B站",
+                        source_board="bilibili_popular",
+                        aggregator_channel="bilibili_direct",
+                        raw_id=bvid,
+                        raw_title=str(row.get("title") or "").strip(),
+                        raw_excerpt=str(row.get("desc") or "")[:240],
+                        canonical_url=f"https://www.bilibili.com/video/{bvid}",
+                        author_id=str((row.get("owner") or {}).get("name") or ""),
+                        published_at=pub_dt,
+                        upstream_updated_at=now,
+                        board_length=board_len,
+                        rank=idx,
+                        metric_name="view",
+                        metric_unit="播放",
+                        metric_value=_safe_float(stat.get("view")),
+                        extra={"aid": row.get("aid")},
+                    )
                 )
-            )
+            await _enrich_bilibili_hot_comments(client, items, headers, top_n=10, comments_per_video=5, timeout=timeout)
         return items, now
 
 
@@ -450,31 +498,33 @@ class BilibiliRankCollector(BaseCollector):
             resp = await client.get(url, headers=headers)
             resp.raise_for_status()
             data = resp.json()
-        raw_list = (data.get("data") or {}).get("list") or []
-        now = utcnow()
-        board_len = len(raw_list)
-        items: list[NormalizedSignalItem] = []
-        for idx, row in enumerate(raw_list[:30], start=1):
-            bvid = str(row.get("bvid") or idx)
-            stat = row.get("stat") or {}
-            items.append(
-                NormalizedSignalItem(
-                    platform="B站",
-                    source_board="bilibili_rank",
-                    aggregator_channel="bilibili_direct",
-                    raw_id=bvid,
-                    raw_title=str(row.get("title") or "").strip(),
-                    raw_excerpt=str(row.get("desc") or "")[:200],
-                    canonical_url=f"https://www.bilibili.com/video/{bvid}",
-                    author_id=str((row.get("owner") or {}).get("name") or ""),
-                    upstream_updated_at=now,
-                    board_length=board_len,
-                    rank=idx,
-                    metric_name="score",
-                    metric_unit="综合分",
-                    metric_value=_safe_float(row.get("score") or stat.get("view")),
+            raw_list = (data.get("data") or {}).get("list") or []
+            now = utcnow()
+            board_len = len(raw_list)
+            items: list[NormalizedSignalItem] = []
+            for idx, row in enumerate(raw_list[:30], start=1):
+                bvid = str(row.get("bvid") or idx)
+                stat = row.get("stat") or {}
+                items.append(
+                    NormalizedSignalItem(
+                        platform="B站",
+                        source_board="bilibili_rank",
+                        aggregator_channel="bilibili_direct",
+                        raw_id=bvid,
+                        raw_title=str(row.get("title") or "").strip(),
+                        raw_excerpt=str(row.get("desc") or "")[:240],
+                        canonical_url=f"https://www.bilibili.com/video/{bvid}",
+                        author_id=str((row.get("owner") or {}).get("name") or ""),
+                        upstream_updated_at=now,
+                        board_length=board_len,
+                        rank=idx,
+                        metric_name="score",
+                        metric_unit="综合分",
+                        metric_value=_safe_float(row.get("score") or stat.get("view")),
+                        extra={"aid": row.get("aid")},
+                    )
                 )
-            )
+            await _enrich_bilibili_hot_comments(client, items, headers, top_n=10, comments_per_video=5, timeout=timeout)
         return items, now
 
 
@@ -523,47 +573,87 @@ class WeiboHotCollector(BaseCollector):
 
 class ZhihuHotCollector(BaseCollector):
     source_id = "zhihu_hot"
-    domain = "www.zhihu.com"
+    domain = "api.zhihu.com"
 
     async def fetch(self, timeout: float = 10.0) -> tuple[list[NormalizedSignalItem], datetime | None]:
         await _rate_limit_wait(self.domain, 1.5)
-        url = "https://www.zhihu.com/api/v3/feed/topstory/hot-lists/total?limit=30"
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.get(url, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-        raw_list = data.get("data") or []
         now = utcnow()
-        board_len = len(raw_list)
-        items: list[NormalizedSignalItem] = []
-        for idx, row in enumerate(raw_list, start=1):
-            target = row.get("target") or {}
-            title = str(target.get("title") or "").strip()
-            if not title:
-                continue
-            qid = str(target.get("id") or idx)
-            detail_text = str(row.get("detail_text") or "")
-            hot_num = _safe_float(detail_text.replace("热度", "").strip())
-            items.append(
-                NormalizedSignalItem(
-                    platform="知乎",
-                    source_board="zhihu_hot",
-                    aggregator_channel="zhihu_direct",
-                    raw_id=qid,
-                    raw_title=title,
-                    raw_excerpt=str(target.get("excerpt") or "")[:240],
-                    canonical_url=f"https://www.zhihu.com/question/{qid}",
-                    upstream_updated_at=now,
-                    board_length=board_len,
-                    rank=idx,
-                    metric_name="detail_text",
-                    metric_unit="热度",
-                    metric_value=hot_num,
-                    metric_raw_text=detail_text,
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            # Primary: public no-auth api.zhihu.com hot-lists endpoint (fixes 401 on www.zhihu.com/api/v3)
+            try:
+                resp = await client.get("https://api.zhihu.com/topstory/hot-lists/total?limit=30", headers=headers)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    raw_list = data.get("data") or []
+                    if raw_list:
+                        board_len = len(raw_list)
+                        items: list[NormalizedSignalItem] = []
+                        for idx, row in enumerate(raw_list, start=1):
+                            target = row.get("target") or {}
+                            title = str(target.get("title") or "").strip()
+                            if not title:
+                                continue
+                            qid = str(target.get("id") or idx)
+                            detail_text = str(row.get("detail_text") or "")
+                            hot_num = _safe_float(detail_text.replace("热度", "").strip())
+                            excerpt = str(target.get("excerpt") or "").strip()
+                            answer_cnt = target.get("answer_count")
+                            if excerpt and answer_cnt:
+                                excerpt = f"[问题描述] {excerpt[:360]}（已有 {answer_cnt} 条公开回答）"
+                            items.append(
+                                NormalizedSignalItem(
+                                    platform="知乎",
+                                    source_board="zhihu_hot",
+                                    aggregator_channel="zhihu_public_api",
+                                    raw_id=qid,
+                                    raw_title=title,
+                                    raw_excerpt=excerpt[:500],
+                                    canonical_url=f"https://www.zhihu.com/question/{qid}",
+                                    upstream_updated_at=now,
+                                    board_length=board_len,
+                                    rank=idx,
+                                    metric_name="detail_text",
+                                    metric_unit="热度",
+                                    metric_value=hot_num,
+                                    metric_raw_text=detail_text,
+                                )
+                            )
+                        if items:
+                            return items, now
+            except Exception:
+                pass
+
+            # Secondary stable public Chinese news/discussion fallback (ThePaper rightSidebar hotNews)
+            fb_resp = await client.get("https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar", headers=headers)
+            fb_resp.raise_for_status()
+            fb_data = fb_resp.json()
+            hot_news = (fb_data.get("data") or {}).get("hotNews") or []
+            board_len = len(hot_news)
+            items = []
+            for idx, row in enumerate(hot_news[:30], start=1):
+                title = str(row.get("name") or "").strip()
+                if not title:
+                    continue
+                cid = str(row.get("contId") or idx)
+                items.append(
+                    NormalizedSignalItem(
+                        platform="澎湃热榜",
+                        source_board="zhihu_hot",
+                        aggregator_channel="thepaper_public_fallback",
+                        raw_id=f"thepaper_{cid}",
+                        raw_title=title,
+                        raw_excerpt=str(row.get("nodeInfo", {}).get("name") or "")[:240],
+                        canonical_url=f"https://www.thepaper.cn/newsDetail_forward_{cid}",
+                        upstream_updated_at=now,
+                        board_length=board_len,
+                        rank=idx,
+                        metric_name="hot_rank",
+                        metric_unit="位次",
+                        metric_value=float(max(1, board_len - idx + 1)),
+                    )
                 )
-            )
-        return items, now
+            return items, now
 
 
 class DouyinHotCollector(BaseCollector):
@@ -652,6 +742,48 @@ class BaiduHotCollector(BaseCollector):
         return items, now
 
 
+async def _enrich_douban_post_excerpts(
+    client: httpx.AsyncClient,
+    items: list[NormalizedSignalItem],
+    headers: dict[str, str],
+    top_n: int = 10,
+    timeout: float = 4.5,
+) -> None:
+    """When Douban group topics are publicly accessible, extract OP first-floor summary & top replies."""
+    sem = asyncio.Semaphore(3)
+
+    async def _fetch_one(it: NormalizedSignalItem) -> None:
+        href = (it.canonical_url or "").strip()
+        if not href.startswith("https://www.douban.com/group/topic/"):
+            return
+        async with sem:
+            try:
+                resp = await client.get(href, headers=headers, timeout=min(timeout, 4.5))
+                if resp.status_code != 200:
+                    return
+                soup = BeautifulSoup(resp.text, "html.parser")
+                op_el = soup.select_one(".topic-richtext") or soup.select_one(".topic-content")
+                op_text = " ".join(op_el.get_text(" ", strip=True).split())[:380] if op_el else ""
+                reply_els = soup.select(".reply-doc p.reply-content") or soup.select(".reply-doc p")
+                top_replies = []
+                for rel in reply_els[:3]:
+                    rt = " ".join(rel.get_text(" ", strip=True).split())
+                    if rt and len(rt) >= 4:
+                        top_replies.append(rt[:90])
+                parts = []
+                if op_text:
+                    parts.append(f"[首楼摘要] {op_text}")
+                if top_replies:
+                    parts.append("[高赞热评] " + " | ".join(top_replies))
+                    it.extra["has_comments"] = True
+                if parts:
+                    it.raw_excerpt = " ".join(parts)[:1200]
+            except Exception:
+                return
+
+    await asyncio.gather(*[_fetch_one(it) for it in items[:top_n]])
+
+
 class DoubanDiscussionCollector(BaseCollector):
     """
     豆瓣讨论小组适配器：仅读取公开小组讨论页，绝不以豆瓣电影替代讨论小组。
@@ -671,31 +803,32 @@ class DoubanDiscussionCollector(BaseCollector):
                 raise RuntimeError("豆瓣讨论小组触发访问限制，遵循合规原则不绕过验证；请使用手动粘贴或授权导入（严禁用豆瓣电影榜替代）")
             resp.raise_for_status()
             soup = BeautifulSoup(resp.text, "html.parser")
-        now = utcnow()
-        items: list[NormalizedSignalItem] = []
-        links = soup.select(".channel-item h3 a")[:25]
-        board_len = len(links)
-        for idx, a in enumerate(links, start=1):
-            title = a.get_text(strip=True)
-            href = a.get("href") or ""
-            if not title:
-                continue
-            items.append(
-                NormalizedSignalItem(
-                    platform="豆瓣",
-                    source_board="douban_discussion",
-                    aggregator_channel="douban_group_direct",
-                    raw_id=href or title,
-                    raw_title=title,
-                    canonical_url=href,
-                    upstream_updated_at=now,
-                    board_length=board_len,
-                    rank=idx,
-                    metric_name="discussion_rank",
-                    metric_unit="位置",
-                    metric_value=None,
+            now = utcnow()
+            items: list[NormalizedSignalItem] = []
+            links = soup.select(".channel-item h3 a")[:25]
+            board_len = len(links)
+            for idx, a in enumerate(links, start=1):
+                title = a.get_text(strip=True)
+                href = a.get("href") or ""
+                if not title:
+                    continue
+                items.append(
+                    NormalizedSignalItem(
+                        platform="豆瓣",
+                        source_board="douban_discussion",
+                        aggregator_channel="douban_group_direct",
+                        raw_id=href or title,
+                        raw_title=title,
+                        canonical_url=href,
+                        upstream_updated_at=now,
+                        board_length=board_len,
+                        rank=idx,
+                        metric_name="discussion_rank",
+                        metric_unit="位置",
+                        metric_value=None,
+                    )
                 )
-            )
+            await _enrich_douban_post_excerpts(client, items, headers, top_n=10, timeout=timeout)
         return items, now
 
 
@@ -729,6 +862,7 @@ def ingest_normalized_items(
     new_records = 0
     new_snapshots = 0
     cached_duplicates = 0
+    new_cluster_ids: list[str] = []
 
     existing_clusters = (
         db.query(EventCluster)
@@ -820,6 +954,13 @@ def ingest_normalized_items(
                 sig.relative_position = rel_pos
             if item.metric_value is not None:
                 sig.metric_value = item.metric_value
+            if item.raw_excerpt and (
+                "[高赞热评]" in item.raw_excerpt
+                or "[首楼摘要]" in item.raw_excerpt
+                or len(item.raw_excerpt) > len(sig.raw_excerpt or "")
+            ):
+                sig.raw_excerpt = item.raw_excerpt
+                upsert_search_doc(db, project_id, "signal", sig.id, sig.raw_title, sig.raw_excerpt)
 
         # Check duplicate snapshot across aggregators / repeated cache hits
         dup_snap = (
@@ -876,7 +1017,7 @@ def ingest_normalized_items(
                     excerpt=item.raw_excerpt,
                     platform=item.platform,
                     source_board=item.source_board,
-                    has_comments=False,
+                    has_comments=bool(item.extra.get("has_comments") or "[高赞热评]" in (item.raw_excerpt or "")),
                     is_example=item.is_example,
                 )
                 cl = EventCluster(
@@ -907,6 +1048,8 @@ def ingest_normalized_items(
                 db.flush()
                 existing_clusters.append(cl)
                 cluster_titles.append(cl.title)
+                if not item.is_example:
+                    new_cluster_ids.append(cl.id)
                 upsert_search_doc(db, project_id, "cluster", cl.id, cl.title, item.raw_excerpt)
 
         # Recompute cluster trend & evidence counts accurately (never inflating duplicates)
@@ -941,7 +1084,68 @@ def ingest_normalized_items(
         "cached_duplicates": cached_duplicates,
         "dedup_count": raw_count - cached_duplicates,
         "usable_count": raw_count - cached_duplicates,
+        "new_cluster_ids": new_cluster_ids,
     }
+
+
+async def enrich_clusters_with_llm(
+    db: Session,
+    project_id: str,
+    cluster_ids: list[str],
+    max_items: int = 2,
+) -> int:
+    """When live LLM is configured, run `three_layer_kernel_extract` on highest-signal newly created clusters."""
+    if not cluster_ids:
+        return 0
+    from app.services.analyzer import reanalyze_cluster_with_llm
+    from app.services.llm import is_live_llm_configured
+
+    if not is_live_llm_configured(db):
+        return 0
+
+    candidates = (
+        db.query(EventCluster)
+        .filter(
+            EventCluster.project_id == project_id,
+            EventCluster.id.in_(cluster_ids),
+            EventCluster.is_example.is_(False),
+        )
+        .all()
+    )
+    if not candidates:
+        return 0
+
+    # Prioritize amateur-friendly, non-celebrity-downweighted clusters that carry hot comments/excerpts
+    sig_rows = (
+        db.query(RawSignalRecord)
+        .filter(
+            RawSignalRecord.project_id == project_id,
+            RawSignalRecord.cluster_id.in_([c.id for c in candidates]),
+        )
+        .all()
+    )
+    has_rich_excerpt: set[str] = {
+        s.cluster_id
+        for s in sig_rows
+        if s.cluster_id and ("[高赞热评]" in (s.raw_excerpt or "") or "[首楼摘要]" in (s.raw_excerpt or ""))
+    }
+    candidates.sort(
+        key=lambda c: (
+            1 if c.id in has_rich_excerpt else 0,
+            1 if (c.amateur_friendly and not c.celebrity_downweighted) else 0,
+            c.evidence_count or 0,
+        ),
+        reverse=True,
+    )
+
+    enriched = 0
+    for cl in candidates[:max_items]:
+        try:
+            await reanalyze_cluster_with_llm(db, project_id, cl)
+            enriched += 1
+        except Exception:
+            continue
+    return enriched
 
 
 async def run_source_scan(
@@ -1005,6 +1209,7 @@ async def run_source_scan(
     try:
         items, upstream_ts = await collector.fetch(timeout=src.timeout_seconds)
         stats = ingest_normalized_items(db, project_id, items, observed_at=now)
+        await enrich_clusters_with_llm(db, project_id, stats.get("new_cluster_ids") or [], max_items=2)
         dur = int((time.monotonic() - t0) * 1000)
         src.last_success_at = now
         src.upstream_updated_at = upstream_ts or now
@@ -1089,6 +1294,7 @@ async def ingest_rss_url(db: Session, project_id: str, url: str) -> dict[str, An
             )
         )
     stats = ingest_normalized_items(db, project_id, items, observed_at=now)
+    await enrich_clusters_with_llm(db, project_id, stats.get("new_cluster_ids") or [], max_items=3)
     return {"final_url": fetched["final_url"], **stats}
 
 
@@ -1112,4 +1318,5 @@ async def ingest_public_webpage(db: Session, project_id: str, url: str, platform
         license_scope="public_reference",
     )
     stats = ingest_normalized_items(db, project_id, [item])
+    await enrich_clusters_with_llm(db, project_id, stats.get("new_cluster_ids") or [], max_items=1)
     return {"title": item.raw_title, "excerpt": item.raw_excerpt, "final_url": fetched["final_url"], **stats}

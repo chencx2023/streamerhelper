@@ -52,7 +52,14 @@ class Settings(BaseSettings):
 
     @property
     def origins_list(self) -> list[str]:
-        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+        raw_parts = [self.allowed_origins, os.getenv("ALLOWED_ORIGINS", ""), os.getenv("KERNELSTUDIO_ALLOWED_ORIGINS", "")]
+        merged: list[str] = []
+        for chunk in raw_parts:
+            for item in chunk.split(","):
+                cleaned = item.strip().rstrip("/")
+                if cleaned and cleaned not in merged:
+                    merged.append(cleaned)
+        return merged
 
 
 settings = Settings()

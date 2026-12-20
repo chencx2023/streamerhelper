@@ -42,21 +42,24 @@ app.add_middleware(
 
 @app.middleware("http")
 async def local_write_origin_guard(request: Request, call_next):
-    """Guard write operations against cross-site browser CSRF using strict hostname parsing."""
+    """Guard write operations against cross-site browser CSRF using strict hostname parsing + ALLOWED_ORIGINS whitelist."""
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         origin = request.headers.get("origin")
-        if origin and origin not in settings.origins_list:
-            parsed = urlparse(origin)
+        if origin:
+            normalized_origin = origin.strip().rstrip("/")
+            parsed = urlparse(normalized_origin)
+            has_spoofed_auth = bool(parsed.username or parsed.password)
+            allowed = settings.origins_list
+            is_whitelisted = (not has_spoofed_auth) and ("*" in allowed or normalized_origin in allowed)
             is_local = (
                 parsed.scheme in ("http", "https")
                 and parsed.hostname in ("127.0.0.1", "localhost")
-                and not parsed.username
-                and not parsed.password
+                and not has_spoofed_auth
             )
-            if not is_local:
+            if not (is_whitelisted or is_local):
                 return JSONResponse(
                     status_code=403,
-                    content={"detail": f"拒绝来自非本机来源的写操作请求: {origin}"},
+                    content={"detail": f"拒绝来自未授权来源的写操作请求: {origin}（可通过环境变量 ALLOWED_ORIGINS 添加白名单）"},
                 )
     return await call_next(request)
 

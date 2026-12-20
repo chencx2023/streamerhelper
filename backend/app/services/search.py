@@ -247,6 +247,8 @@ def tfidf_cosine_similarity(text_a: str, text_b: str, corpus: list[str] | None =
     vec_b = char_ngrams(text_b)
     if not vec_a or not vec_b:
         return 0.0
+    if not (vec_a.keys() & vec_b.keys()):
+        return 0.0
 
     docs = list(corpus) if corpus else [text_a, text_b]
     num_docs = max(len(docs), 2)

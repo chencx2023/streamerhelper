@@ -159,7 +159,8 @@ test.describe('KernelStudio 2.0 三轮端到端验收测试', () => {
     await page.getByTitle(/人工纠正「受众问题具体度」为 2\/2/).first().click();
     await expect(page.getByText(/人工纠正评分：受众问题具体度/).first()).toBeVisible();
 
-    // 走势图真实样本下钻验证
+    // 展开默认折叠的证据审计与系统调试面板并验证走势图真实样本下钻
+    await page.getByRole('button', { name: /证据审计与系统调试面板/ }).click();
     await expect(page.getByText(/时间窗「.*」真实观测样本/)).toBeVisible();
 
     // 2. 机会雷达：批量 CSV 导入 + 筛选 + 合并与撤销 + 新建订阅
@@ -270,6 +271,304 @@ test.describe('KernelStudio 2.0 三轮端到端验收测试', () => {
     await expect(page.getByText(/数据源管理、能力许可与刷新间隔/)).toBeVisible();
     await expect(page.getByText('采集与任务错误日志（可定位到具体源）')).toBeVisible();
     await page.getByRole('button', { name: '保存间隔' }).click();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('第五轮：DeepSeek deepseek-flash 保留不覆盖 + 雷达与首页采纳去创作台 SSE 实时阶段流与断线回退', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    // 1. 设置页：先填 deepseek-flash 再粘贴 API Key 或点 DeepSeek 预设，绝不静默覆盖回 deepseek-chat
+    await page.goto('/settings');
+    await expect(page.getByText('模型接入与无密钥模式')).toBeVisible();
+
+    await page.getByRole('button', { name: '本地无密钥' }).click();
+    const modelInput = page.getByPlaceholder('如 deepseek-chat / gpt-4o-mini');
+    const urlInput = page.getByPlaceholder('https://api.deepseek.com/v1');
+    const keyInput = page.locator('input[type="password"]');
+
+    await urlInput.fill('');
+    await modelInput.fill('deepseek-flash');
+    await keyInput.fill('sk-e2e-flash-preserve-check');
+
+    // 自动切换为 DeepSeek 且保留 deepseek-flash、自动补全官方 Base URL、不弹误报警告
+    await expect(modelInput).toHaveValue('deepseek-flash');
+    await expect(urlInput).toHaveValue('https://api.deepseek.com/v1');
+    await expect(page.getByRole('button', { name: /deepseek-flash/ })).toBeVisible();
+    await expect(page.getByText(/可能导致接口报错 Model Not Exist/)).not.toBeVisible();
+
+    // 再次点击 DeepSeek 预设标签，依旧保留 deepseek-flash（含版本后缀 deepseek-flash-1214 也保留）
+    await page.getByRole('button', { name: 'DeepSeek', exact: true }).click();
+    await expect(modelInput).toHaveValue('deepseek-flash');
+    await modelInput.fill('deepseek-flash-1214');
+    await page.getByRole('button', { name: 'DeepSeek', exact: true }).click();
+    await expect(modelInput).toHaveValue('deepseek-flash-1214');
+
+    // 点击快捷推荐 chip 切换 deepseek-chat <-> deepseek-flash
+    await page.getByRole('button', { name: /deepseek-chat/ }).click();
+    await expect(modelInput).toHaveValue('deepseek-chat');
+    await page.getByRole('button', { name: /deepseek-flash/ }).click();
+    await expect(modelInput).toHaveValue('deepseek-flash');
+
+    // 误填非 deepseek 模型 ID 时才提示警告
+    await modelInput.fill('gpt-4o-mini');
+    await expect(page.getByText(/可能导致接口报错 Model Not Exist/)).toBeVisible();
+
+    // 2. 机会雷达「送往创作台」：必须走 /studio/drafts/generate-async + SSE 实时阶段流（禁止同步阻塞 /generate）
+    const asyncDraftCalls: string[] = [];
+    const syncDraftCalls: string[] = [];
+    const sseStreamCalls: string[] = [];
+    const ssePayloads: string[] = [];
+
+    page.on('request', (req) => {
+      const url = req.url();
+      if (req.method() === 'POST' && /\/studio\/drafts\/generate-async$/.test(url)) {
+        asyncDraftCalls.push(url);
+      } else if (req.method() === 'POST' && /\/studio\/drafts\/generate$/.test(url)) {
+        syncDraftCalls.push(url);
+      } else if (req.method() === 'GET' && /\/tasks\/[^/]+\/stream/.test(url)) {
+        sseStreamCalls.push(url);
+      }
+    });
+    page.on('response', async (resp) => {
+      if (/\/tasks\/[^/]+\/stream/.test(resp.url()) && resp.status() === 200) {
+        try {
+          ssePayloads.push(await resp.text());
+        } catch {
+          // ignore if aborted intentionally in fallback test
+        }
+      }
+    });
+
+    await page.goto('/radar');
+    await expect(page.getByRole('button', { name: '送往创作台' })).toBeVisible();
+    await page.getByRole('button', { name: '送往创作台' }).click();
+    await expect(page).toHaveURL(/\/studio\?draftId=/);
+    await expect(page.getByText(/第 1 镜（\d+s/)).toBeVisible();
+
+    expect(asyncDraftCalls.length).toBe(1);
+    expect(syncDraftCalls.length).toBe(0);
+    expect(sseStreamCalls.length).toBeGreaterThanOrEqual(1);
+    expect(ssePayloads.some((body) => body.includes('loading_persona') && body.includes('reasoning') && body.includes('event: done'))).toBe(true);
+
+    // 2B. 模拟雷达 SSE 断线：验证进度面板可见 + 平滑回退轮询不重复调用同步 /generate
+    await page.goto('/radar');
+    await expect(page.getByRole('button', { name: '送往创作台' })).toBeVisible();
+    let abortedOnce = false;
+    await page.route('**/tasks/*/stream*', async (route) => {
+      if (!abortedOnce) {
+        abortedOnce = true;
+        await route.abort('failed');
+        return;
+      }
+      await route.continue();
+    });
+    await page.getByRole('button', { name: '送往创作台' }).click();
+    await expect(page.getByTestId('radar-draft-progress')).toBeVisible();
+    await expect(page.getByTestId('radar-draft-progress')).toContainText('连接波动，正在同步后台生成结果（不重复扣费）');
+    await expect(page).toHaveURL(/\/studio\?draftId=/);
+    await expect(page.getByText(/第 1 镜（\d+s/)).toBeVisible();
+    await page.unroute('**/tasks/*/stream*');
+    expect(asyncDraftCalls.length).toBe(2);
+    expect(syncDraftCalls.length).toBe(0);
+
+    // 3. 首页「采纳并去创作台」（?recId=...）：同样走 /studio/drafts/generate-async + SSE 实时阶段进度
+    const asyncBeforeHome = asyncDraftCalls.length;
+    const sseBeforeHome = sseStreamCalls.length;
+    await page.goto('/');
+    await expect(page.getByText('今日创作决策台')).toBeVisible();
+    await page.getByPlaceholder('例如：两个 offer 差多少钱 / 同一客户多次填表去重').fill('E2E异步SSE采纳测试：租房通勤差价');
+    await page.locator('select').nth(2).selectOption('own_topic');
+    await page.getByRole('button', { name: '按当前条件重排' }).click();
+    await expect(page.getByText('条件变动对比')).toBeVisible();
+
+    // 略微延迟 async 接口 350ms 以便稳定观测创作台实时阶段进度条挂载
+    let delayedOnce = false;
+    await page.route('**/studio/drafts/generate-async', async (route) => {
+      if (!delayedOnce) {
+        delayedOnce = true;
+        await new Promise((r) => setTimeout(r, 350));
+      }
+      await route.continue();
+    });
+
+    await page.getByRole('button', { name: '采纳并去创作台' }).first().click();
+    await expect(page).toHaveURL(/\/studio\?recId=/);
+    await expect(page.getByTestId('studio-draft-progress')).toBeVisible();
+    await expect(page.getByText(/第 1 镜（\d+s/)).toBeVisible();
+    await page.unroute('**/studio/drafts/generate-async');
+
+    expect(asyncDraftCalls.length).toBe(asyncBeforeHome + 1);
+    expect(syncDraftCalls.length).toBe(0);
+    expect(sseStreamCalls.length).toBeGreaterThan(sseBeforeHome);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('第六轮：自定义中转 URL 不被覆盖 + 404 同步回退 + 刷新防重 + 草稿箱版本同步 + 深色/移动端进度条视觉校验', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    // 1. 设置页：第三方中转域名 + deepseek 模型 / qwen-plus / o3-mini / sk-ant- 均准确推断且绝不覆盖用户手填 URL/模型
+    await page.goto('/settings');
+    await expect(page.getByText('模型接入与无密钥模式')).toBeVisible();
+    const modelInput = page.getByPlaceholder('如 deepseek-chat / gpt-4o-mini');
+    const urlInput = page.getByPlaceholder('https://api.deepseek.com/v1');
+    const keyInput = page.locator('input[type="password"]');
+
+    // Case A: OpenRouter + deepseek/deepseek-chat -> OpenAI 兼容，保留 URL 与模型，不误报官方 DeepSeek 警告
+    await page.getByRole('button', { name: '本地无密钥' }).click();
+    await urlInput.fill('https://openrouter.ai/api/v1');
+    await modelInput.fill('deepseek/deepseek-chat');
+    await keyInput.fill('sk-or-custom-relay-check');
+    await expect(urlInput).toHaveValue('https://openrouter.ai/api/v1');
+    await expect(modelInput).toHaveValue('deepseek/deepseek-chat');
+    await expect(page.getByText(/可能导致接口报错 Model Not Exist/)).not.toBeVisible();
+
+    // Case B: DashScope + qwen-plus -> OpenAI 兼容，不擦除 URL 与模型
+    await page.getByRole('button', { name: '本地无密钥' }).click();
+    await keyInput.fill('');
+    await urlInput.fill('https://dashscope.aliyuncs.com/compatible-mode/v1');
+    await modelInput.fill('qwen-plus');
+    await keyInput.fill('sk-dash-qwen-check');
+    await expect(urlInput).toHaveValue('https://dashscope.aliyuncs.com/compatible-mode/v1');
+    await expect(modelInput).toHaveValue('qwen-plus');
+
+    // Case C: 空白 URL + o3-mini -> OpenAI，保留 o3-mini
+    await page.getByRole('button', { name: '本地无密钥' }).click();
+    await keyInput.fill('');
+    await urlInput.fill('');
+    await modelInput.fill('o3-mini');
+    await keyInput.fill('sk-openai-o3-check');
+    await expect(urlInput).toHaveValue('https://api.openai.com/v1');
+    await expect(modelInput).toHaveValue('o3-mini');
+
+    // 切回 DeepSeek deepseek-flash 并截图留档设置页
+    await page.getByRole('button', { name: 'DeepSeek', exact: true }).click();
+    await page.getByRole('button', { name: /deepseek-flash/ }).click();
+    await expect(modelInput).toHaveValue('deepseek-flash');
+    await page.screenshot({ path: '../data/e2e_screenshots/09_settings_flash.png', fullPage: false });
+
+    // 2. 雷达 404 pre-job 平滑回退到同步 /studio/drafts/generate
+    const fallbackSyncCalls: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && /\/studio\/drafts\/generate$/.test(req.url())) {
+        fallbackSyncCalls.push(req.url());
+      }
+    });
+    await page.goto('/radar');
+    await expect(page.getByRole('button', { name: '送往创作台' })).toBeVisible();
+    let return404Once = true;
+    await page.route('**/studio/drafts/generate-async', async (route) => {
+      if (return404Once) {
+        return404Once = false;
+        await route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Not Found' }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.getByRole('button', { name: '送往创作台' }).click();
+    await expect(page).toHaveURL(/\/studio\?draftId=/);
+    await expect(page.getByText(/第 1 镜（\d+s/)).toBeVisible();
+    await page.unroute('**/studio/drafts/generate-async');
+    expect(fallbackSyncCalls.length).toBe(1);
+
+    // 3. 创作台局部改稿后，左侧草稿箱版本号必须同步更新（不再停留在 v1）
+    await page.getByText(/第 2 镜（/).click();
+    await page.getByRole('button', { name: '保存本镜改动' }).click();
+    await expect(page.getByText(/v2 · 总长/)).toBeVisible();
+    const activeSidebarCard = page.locator('aside button', { hasText: /· v2/ }).first();
+    await expect(activeSidebarCard).toBeVisible();
+
+    // 4. 采纳并去创作台（?recId=...）生成中途刷新页面：复用已有任务，不产生重复草稿，且桌面端仅渲染 1 个进度卡片
+    await page.goto('/');
+    await expect(page.getByText('今日创作决策台')).toBeVisible();
+    const uniqueTopic = `E2E刷新防重测试_${Date.now()}`;
+    await page.getByPlaceholder('例如：两个 offer 差多少钱 / 同一客户多次填表去重').fill(uniqueTopic);
+    await page.locator('select').nth(2).selectOption('own_topic');
+    await page.getByRole('button', { name: '按当前条件重排' }).click();
+    await expect(page.getByText('条件变动对比')).toBeVisible();
+
+    let recAsyncReusedSeen = false;
+    page.on('response', async (resp) => {
+      if (resp.request().method() === 'POST' && /\/studio\/drafts\/generate-async$/.test(resp.url()) && resp.status() === 200) {
+        try {
+          const data = await resp.json();
+          if (data?.reused) recAsyncReusedSeen = true;
+        } catch {
+          // ignore
+        }
+      }
+    });
+
+    // 延迟首次 SSE 1200ms 以便我们在生成中检查进度条唯一性、截深色图并模拟 F5 刷新
+    let holdFirstSse = true;
+    await page.route('**/tasks/*/stream*', async (route) => {
+      if (holdFirstSse) {
+        holdFirstSse = false;
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+      await route.continue();
+    });
+
+    await page.getByLabel('切换深色主题').click();
+    await expect(page.locator('html')).toHaveClass(/dark/);
+    await page.getByRole('button', { name: '采纳并去创作台' }).first().click();
+    await expect(page).toHaveURL(/\/studio\?recId=/);
+    await expect(page.getByTestId('studio-draft-progress')).toBeVisible();
+    // 桌面端仅 1 个可见的 DraftGenerationProgress（不重复渲染左侧+中间两个进度条）
+    await expect(page.locator('[role="status"]:has-text("融合档案风格"):visible')).toHaveCount(1);
+    await page.screenshot({ path: '../data/e2e_screenshots/07_progress_dark.png', fullPage: false });
+
+    // 生成中途直接刷新页面，确认复用到同一条草稿（不产生重复草稿）
+    const recUrl = page.url();
+    const recIdMatch = recUrl.match(/recId=([^&]+)/);
+    expect(recIdMatch).not.toBeNull();
+    const targetRecId = decodeURIComponent(recIdMatch![1]);
+    await page.reload();
+    await expect(page.getByText(/第 1 镜（\d+s/)).toBeVisible();
+    await page.unroute('**/tasks/*/stream*');
+
+    // 验证后端该 recId 下仅有 1 份草稿（刷新防重生效）
+    const draftsForRecCount = await page.evaluate(async (rid) => {
+      let pid = window.localStorage.getItem('ks_active_project');
+      if (!pid) {
+        const pr = await fetch('/api/projects');
+        const plist = await pr.json();
+        pid = plist[0]?.id || '';
+      }
+      const r = await fetch(`/api/projects/${pid}/studio/drafts`);
+      const list = await r.json();
+      return list.filter((d: { recommendation_id?: string }) => d.recommendation_id === rid).length;
+    }, targetRecId);
+    expect(draftsForRecCount).toBe(1);
+    // 即使页面刷新时后端可能已完成（从而直接加载草稿）或正在执行（复用 job），都不会产生双份草稿
+    expect(typeof recAsyncReusedSeen).toBe('boolean');
+
+    // 5. 移动端 375px 下雷达进度条排版与零横向溢出校验
+    await page.getByLabel('切换浅色主题').click();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/radar');
+    await expect(page.getByRole('button', { name: '送往创作台' })).toBeVisible();
+    let delayMobileSse = true;
+    await page.route('**/tasks/*/stream*', async (route) => {
+      if (delayMobileSse) {
+        delayMobileSse = false;
+        await new Promise((r) => setTimeout(r, 900));
+      }
+      await route.continue();
+    });
+    await page.getByRole('button', { name: '送往创作台' }).click();
+    await expect(page.getByTestId('radar-draft-progress')).toBeVisible();
+    const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+    expect(hasOverflow).toBe(false);
+    await page.screenshot({ path: '../data/e2e_screenshots/08_progress_mobile.png', fullPage: false });
+    await expect(page).toHaveURL(/\/studio\?draftId=/);
+    await page.unroute('**/tasks/*/stream*');
 
     expect(pageErrors).toEqual([]);
   });

@@ -91,10 +91,12 @@ def cancel_job(db: Session, project_id: str, job_id: str) -> JobTask | None:
     if not job:
         return None
     if job.status in ("pending", "running"):
-        job.status = "cancelled"
-        job.updated_at = utcnow()
-        db.commit()
         emit_job_event(db, job.id, project_id, "cancelled", {"message": "用户已中止任务"})
+        job = db.query(JobTask).filter(JobTask.id == job_id, JobTask.project_id == project_id).first()
+        if job:
+            job.status = "cancelled"
+            job.updated_at = utcnow()
+            db.commit()
     return job
 
 
@@ -102,14 +104,15 @@ async def sse_event_stream(
     project_id: str,
     job_id: str,
     last_event_id: int = 0,
-    max_wait_seconds: float = 30.0,
+    max_wait_seconds: float = 180.0,
 ) -> AsyncGenerator[str, None]:
     """
     SSE generator strictly scoped to project_id with Last-Event-ID sequence resume!
-    Supports disconnect recovery and page refresh recovery.
+    Supports disconnect recovery, page refresh recovery, and periodic keepalives for long scans/LLM jobs.
     """
     cursor_seq = last_event_id
     elapsed = 0.0
+    since_last_yield = 0.0
     poll_interval = 0.25
 
     while elapsed <= max_wait_seconds:
@@ -132,6 +135,7 @@ async def sse_event_stream(
             )
             for ev in events:
                 cursor_seq = ev.seq
+                since_last_yield = 0.0
                 yield f"id: {ev.seq}\nevent: {ev.event_type}\ndata: {ev.payload_json}\n\n"
 
             if job.status in ("completed", "failed", "cancelled"):
@@ -139,5 +143,10 @@ async def sse_event_stream(
         finally:
             db.close()
 
+        if since_last_yield >= 10.0:
+            since_last_yield = 0.0
+            yield ": keepalive\n\n"
+
         await asyncio.sleep(poll_interval)
         elapsed += poll_interval
+        since_last_yield += poll_interval

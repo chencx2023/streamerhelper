@@ -18,8 +18,19 @@ export async function GET(
         'Last-Event-ID': lastEventId,
       },
       cache: 'no-store',
+      signal: request.signal,
     }
   );
+
+  if (!upstream.ok) {
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: {
+        'Content-Type': upstream.headers.get('content-type') || 'application/json',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
 
   return new Response(upstream.body, {
     status: upstream.status,

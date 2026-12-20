@@ -28,6 +28,7 @@ async function proxyToBackend(
     body,
     cache: 'no-store',
     redirect: 'manual',
+    signal: request.signal,
   });
 
   const respHeaders = new Headers();

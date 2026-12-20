@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Clock,
   Edit3,
   Film,
   FolderTree,
+  Layers,
   LayoutGrid,
   List,
   Lock,
@@ -16,7 +18,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useWorkspace } from '@/components/WorkspaceContext';
-import { apiFetch } from '@/lib/api';
+import {
+  apiFetch,
+  ASSET_TYPE_LABELS,
+  cleanExamplePrefix,
+  formatMatchKind,
+  SEARCH_ENTITY_LABELS,
+} from '@/lib/api';
 
 interface KernelItem {
   id: string;
@@ -59,9 +67,18 @@ interface FormatItem {
 }
 
 const VISIBILITY_MAP: Record<string, { label: string; cls: string }> = {
-  public_quotable: { label: '可公开引用', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' },
-  reasoning_only: { label: '仅用于推理', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' },
-  private_only: { label: '仅本人可见', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200' },
+  public_quotable: {
+    label: '可公开引用',
+    cls: 'bg-emerald-50 text-emerald-800 border border-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800',
+  },
+  reasoning_only: {
+    label: '仅用于推理',
+    cls: 'bg-amber-50 text-amber-800 border border-amber-200/80 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800',
+  },
+  private_only: {
+    label: '仅本人可见',
+    cls: 'bg-rose-50 text-rose-800 border border-rose-200/80 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800',
+  },
 };
 
 export default function VaultPage() {
@@ -71,12 +88,23 @@ export default function VaultPage() {
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [kernels, setKernels] = useState<KernelItem[]>([]);
   const [formats, setFormats] = useState<FormatItem[]>([]);
-  const [reuseRecords, setReuseRecords] = useState<Array<{ asset_id: string; title: string; revoked: boolean; visibility: string; reference_count: number; references: Array<{ draft_id: string; title: string; needs_review: boolean }> }>>([]);
+  const [reuseRecords, setReuseRecords] = useState<
+    Array<{
+      asset_id: string;
+      title: string;
+      revoked: boolean;
+      visibility: string;
+      reference_count: number;
+      references: Array<{ draft_id: string; title: string; needs_review: boolean }>;
+    }>
+  >([]);
 
   // Chinese FTS5 search
   const [searchQuery, setSearchQuery] = useState('');
   const [includeSynonyms, setIncludeSynonyms] = useState(true);
-  const [searchResults, setSearchResults] = useState<Array<{ entity_type: string; entity_id: string; title: string; snippet: string; match_kind: string }> | null>(null);
+  const [searchResults, setSearchResults] = useState<
+    Array<{ entity_type: string; entity_id: string; title: string; snippet: string; match_kind: string }> | null
+  >(null);
 
   // New Asset Form
   const [assetTitle, setAssetTitle] = useState('');
@@ -116,13 +144,44 @@ export default function VaultPage() {
   const [kernelCounter, setKernelCounter] = useState('');
   const [kernelScenariosText, setKernelScenariosText] = useState('');
 
-  // Clear project-scoped search results & edit state on project switch (strict isolation)
+  const prevProjectIdRef = useRef<string>('');
+  const pendingSearchRef = useRef<boolean>(false);
+
+  const executeSearch = useCallback(
+    async (projectId: string, query: string, synonyms: boolean) => {
+      if (!projectId) return;
+      if (!query.trim()) {
+        setSearchResults(null);
+        return;
+      }
+      try {
+        const res = await apiFetch<{ results: NonNullable<typeof searchResults> }>(
+          `/api/projects/${projectId}/search?q=${encodeURIComponent(query)}&include_synonyms=${synonyms}`
+        );
+        setSearchResults(res.results);
+      } catch (err) {
+        toast(err instanceof Error ? err.message : '检索失败', 'error');
+      }
+    },
+    [toast]
+  );
+
   useEffect(() => {
-    setSearchQuery('');
-    setSearchResults(null);
-    setEditingKernelId(null);
-    setEditKernelTimelineNote('');
-  }, [activeProjectId]);
+    const prev = prevProjectIdRef.current;
+    prevProjectIdRef.current = activeProjectId;
+    if (prev && activeProjectId && prev !== activeProjectId) {
+      setSearchQuery('');
+      setSearchResults(null);
+      setEditingKernelId(null);
+      setEditKernelTimelineNote('');
+      pendingSearchRef.current = false;
+      return;
+    }
+    if (activeProjectId && pendingSearchRef.current) {
+      pendingSearchRef.current = false;
+      void executeSearch(activeProjectId, searchQuery, includeSynonyms);
+    }
+  }, [activeProjectId, executeSearch, includeSynonyms, searchQuery]);
 
   const loadVault = useCallback(async () => {
     if (!activeProjectId) return;
@@ -148,19 +207,11 @@ export default function VaultPage() {
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeProjectId) return;
-    if (!searchQuery.trim()) {
-      setSearchResults(null);
+    if (!activeProjectId) {
+      if (searchQuery.trim()) pendingSearchRef.current = true;
       return;
     }
-    try {
-      const res = await apiFetch<{ results: NonNullable<typeof searchResults> }>(
-        `/api/projects/${activeProjectId}/search?q=${encodeURIComponent(searchQuery)}&include_synonyms=${includeSynonyms}`
-      );
-      setSearchResults(res.results);
-    } catch (err) {
-      toast(err instanceof Error ? err.message : '检索失败', 'error');
-    }
+    await executeSearch(activeProjectId, searchQuery, includeSynonyms);
   };
 
   const handleCreateAsset = async (e: React.FormEvent) => {
@@ -302,31 +353,36 @@ export default function VaultPage() {
   const kernelTreeNodes = ['全部', '实用任务', '情绪母题', '娱乐体验', '暂不归类'];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold">母题、表达形式与个人素材库</h1>
-          <p className="text-xs text-muted-foreground">
-            当前项目独立检索；严格区分「仅本人 / 仅用于推理 / 可公开引用」，撤回权限自动标红关联未发布稿。
+    <div className="space-y-5">
+      {/* Header + Search */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Layers className="w-4 h-4" />
+            </span>
+            <h1 className="ks-section-title">母题、表达形式与个人素材库</h1>
+          </div>
+          <p className="ks-section-desc pl-10">
+            项目级独立全文检索；严格区分「仅本人 / 仅推理 / 可公开」，撤回权限自动标红关联草稿。
           </p>
         </div>
 
-        {/* Project-scoped Chinese FTS5 Search */}
         <form onSubmit={handleSearch} className="flex items-center gap-2 w-full sm:w-auto">
           <div className="relative flex-1 sm:w-72">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
             <input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="中文/英文/单字全文检索（如 通勤 / Excel）"
-              className="ks-input pl-8 text-xs"
+              className="ks-input pl-9 text-xs h-9"
             />
           </div>
-          <label className="flex items-center gap-1 text-xs shrink-0">
-            <input type="checkbox" checked={includeSynonyms} onChange={(e) => setIncludeSynonyms(e.target.checked)} />
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground shrink-0 cursor-pointer">
+            <input type="checkbox" checked={includeSynonyms} onChange={(e) => setIncludeSynonyms(e.target.checked)} className="rounded accent-primary" />
             同义词
           </label>
-          <button type="submit" className="ks-btn-primary text-xs shrink-0">
+          <button type="submit" className="ks-btn-primary text-xs h-9 shrink-0">
             检索
           </button>
         </form>
@@ -334,26 +390,28 @@ export default function VaultPage() {
 
       {/* Search Results Box */}
       {searchResults !== null && (
-        <div className="ks-card p-3 space-y-2 border-primary/40">
+        <div className="ks-animate-in ks-card p-4 space-y-3 border-primary/35">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold">
+            <span className="font-semibold text-foreground">
               「{searchQuery}」在本项目命中 {searchResults.length} 条记录
             </span>
-            <button type="button" onClick={() => setSearchResults(null)} className="text-muted-foreground hover:underline">
+            <button type="button" onClick={() => setSearchResults(null)} className="text-muted-foreground hover:text-foreground hover:underline">
               清除搜索结果
             </button>
           </div>
           {searchResults.length === 0 ? (
             <p className="text-xs text-muted-foreground">未命中任何记录（已严格隔离其他客户项目数据）。</p>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {searchResults.map((r) => (
-                <div key={`${r.entity_type}_${r.entity_id}`} className="rounded bg-secondary/50 p-2 text-xs">
+                <div key={`${r.entity_type}_${r.entity_id}`} className="rounded-xl bg-secondary/45 border border-border/70 p-3 text-xs space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{r.title}</span>
-                    <span className="ks-badge bg-card border">{r.entity_type} · {r.match_kind}</span>
+                    <span className="font-semibold text-foreground">{cleanExamplePrefix(r.title)}</span>
+                    <span className="ks-badge bg-card border border-border text-[10px]">
+                      {SEARCH_ENTITY_LABELS[r.entity_type] || r.entity_type} · {formatMatchKind(r.match_kind)}
+                    </span>
                   </div>
-                  <p className="text-muted-foreground mt-1 line-clamp-2">{r.snippet}</p>
+                  <p className="text-muted-foreground line-clamp-2 leading-relaxed">{r.snippet}</p>
                 </div>
               ))}
             </div>
@@ -361,9 +419,9 @@ export default function VaultPage() {
         </div>
       )}
 
-      {/* Tabs + Card/List View Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Segmented Tabs + Card/List View Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="ks-tab-bar">
           {[
             { id: 'assets', label: `个人素材库 (${assets.length})`, icon: Lock },
             { id: 'kernels', label: `L3 长期母题 (${kernels.length})`, icon: Sparkles },
@@ -376,7 +434,7 @@ export default function VaultPage() {
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id as typeof tab)}
-                className={`ks-btn text-xs ${tab === t.id ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}
+                className={tab === t.id ? 'ks-tab-active' : 'ks-tab-idle'}
               >
                 <Icon className="w-3.5 h-3.5" /> {t.label}
               </button>
@@ -385,11 +443,11 @@ export default function VaultPage() {
         </div>
 
         {(tab === 'assets' || tab === 'kernels') && (
-          <div className="flex items-center gap-1">
+          <div className="ks-tab-bar">
             <button
               type="button"
               onClick={() => setViewMode('card')}
-              className={`ks-btn py-1 px-2 text-xs ${viewMode === 'card' ? 'bg-primary text-primary-foreground' : 'bg-secondary'}`}
+              className={viewMode === 'card' ? 'ks-tab-active' : 'ks-tab-idle'}
               aria-label="卡片视图"
             >
               <LayoutGrid className="w-3.5 h-3.5" /> 卡片
@@ -397,7 +455,7 @@ export default function VaultPage() {
             <button
               type="button"
               onClick={() => setViewMode('list')}
-              className={`ks-btn py-1 px-2 text-xs ${viewMode === 'list' ? 'bg-primary text-primary-foreground' : 'bg-secondary'}`}
+              className={viewMode === 'list' ? 'ks-tab-active' : 'ks-tab-idle'}
               aria-label="列表视图"
             >
               <List className="w-3.5 h-3.5" /> 列表
@@ -408,9 +466,9 @@ export default function VaultPage() {
 
       {/* Tab: Personal Assets */}
       {tab === 'assets' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <form onSubmit={handleCreateAsset} className="lg:col-span-4 ks-card p-4 space-y-2.5 h-fit text-xs">
-            <h2 className="text-sm font-semibold flex items-center gap-1.5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form onSubmit={handleCreateAsset} className="lg:col-span-4 ks-card p-5 space-y-3 h-fit sticky top-20 text-xs">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
               <Plus className="w-4 h-4 text-primary" /> 新增个人素材（带权限分级）
             </h2>
             <input value={assetTitle} onChange={(e) => setAssetTitle(e.target.value)} placeholder="素材标题（如：两个 offer 实测计算器）" className="ks-input text-xs" required />
@@ -432,8 +490,8 @@ export default function VaultPage() {
                 <option value="private_only">仅本人（禁发外部模型）</option>
               </select>
             </div>
-            <label className="flex items-center gap-1.5">
-              <input type="checkbox" checked={assetPrep} onChange={(e) => setAssetPrep(e.target.checked)} />
+            <label className="flex items-center gap-2 text-muted-foreground hover:text-foreground cursor-pointer">
+              <input type="checkbox" checked={assetPrep} onChange={(e) => setAssetPrep(e.target.checked)} className="rounded accent-primary" />
               提前准备的可复用实测底材
             </label>
             {assetPrep && (
@@ -442,60 +500,62 @@ export default function VaultPage() {
                 value={assetSaveMins}
                 onChange={(e) => setAssetSaveMins(Number(e.target.value) || 0)}
                 placeholder="复用可节省工时（分钟）"
-                className="ks-input text-xs"
+                className="ks-input text-xs tabular-nums"
               />
             )}
             <button type="submit" className="ks-btn-primary w-full text-xs">保存素材</button>
           </form>
 
-          <div className="lg:col-span-8 space-y-2.5">
+          <div className="lg:col-span-8 space-y-3">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="text-muted-foreground flex items-center gap-1">
-                <FolderTree className="w-3.5 h-3.5" /> 类型树：
+              <span className="text-muted-foreground flex items-center gap-1 mr-1">
+                <FolderTree className="w-3.5 h-3.5" /> 类型筛选：
               </span>
               {['全部', 'story', 'artifact', 'table', 'prepped_recording', 'failure', 'skill', 'audience_quote', 'screenshot'].map((tp) => (
                 <button
                   key={tp}
                   type="button"
                   onClick={() => setAssetTypeFilter(tp)}
-                  className={`px-2 py-0.5 rounded-full border text-[11px] ${
-                    assetTypeFilter === tp ? 'bg-primary text-primary-foreground border-primary' : 'bg-card hover:bg-accent'
+                  className={`px-2.5 py-1 rounded-lg text-[11px] transition-colors ${
+                    assetTypeFilter === tp
+                      ? 'bg-primary text-primary-foreground font-medium shadow-sm'
+                      : 'bg-card border border-border/80 text-muted-foreground hover:text-foreground hover:bg-secondary/60'
                   }`}
                 >
-                  {tp}
+                  {tp === '全部' ? '全部' : ASSET_TYPE_LABELS[tp] || tp}
                 </button>
               ))}
             </div>
 
             {filteredAssets.length === 0 ? (
-              <div className="ks-card p-8 text-center text-xs text-muted-foreground">
+              <div className="ks-card p-10 text-center text-xs text-muted-foreground">
                 暂无个人素材。哪怕还没有历史视频，记下 1 次真实经历、1 份脱敏表格或 1 件可拍物件，就能立刻获得定制选题。
               </div>
             ) : viewMode === 'list' ? (
               <div className="ks-card overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="border-b bg-muted/40">
+                  <thead className="border-b bg-secondary/40 text-muted-foreground">
                     <tr>
-                      <th className="p-2">标题</th>
-                      <th className="p-2">类型</th>
-                      <th className="p-2">权限</th>
-                      <th className="p-2">来源</th>
-                      <th className="p-2">操作</th>
+                      <th className="p-3 font-medium">标题</th>
+                      <th className="p-3 font-medium">类型</th>
+                      <th className="p-3 font-medium">权限</th>
+                      <th className="p-3 font-medium">来源</th>
+                      <th className="p-3 font-medium">操作</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y">
+                  <tbody className="divide-y divide-border/70">
                     {filteredAssets.map((a) => {
                       const vm = VISIBILITY_MAP[a.visibility] || VISIBILITY_MAP.public_quotable;
                       return (
-                        <tr key={a.id} className={a.revoked ? 'opacity-65' : ''}>
-                          <td className="p-2 font-medium">{a.title}</td>
-                          <td className="p-2">{a.asset_type}</td>
-                          <td className="p-2">
+                        <tr key={a.id} className={a.revoked ? 'opacity-65' : 'hover:bg-secondary/20 transition-colors'}>
+                          <td className="p-3 font-medium">{cleanExamplePrefix(a.title)}</td>
+                          <td className="p-3 text-muted-foreground">{ASSET_TYPE_LABELS[a.asset_type] || a.asset_type}</td>
+                          <td className="p-3">
                             <span className={`ks-badge ${vm.cls}`}>{a.revoked ? '已撤回' : vm.label}</span>
                           </td>
-                          <td className="p-2 text-muted-foreground">{a.source_ref}</td>
-                          <td className="p-2 flex gap-1">
-                            <button type="button" onClick={() => handleRevokeAsset(a)} className="ks-btn-secondary py-0.5 px-2 text-[11px]">
+                          <td className="p-3 text-muted-foreground">{a.source_ref}</td>
+                          <td className="p-3 flex gap-1.5">
+                            <button type="button" onClick={() => handleRevokeAsset(a)} className="ks-btn-secondary py-1 px-2 text-[11px]">
                               {a.revoked ? '恢复' : '撤回权限'}
                             </button>
                             <button type="button" onClick={() => handleDeleteAsset(a.id)} className="ks-btn-ghost p-1 text-rose-600" aria-label="删除素材">
@@ -511,27 +571,42 @@ export default function VaultPage() {
             ) : (
               filteredAssets.map((a) => {
                 const vm = VISIBILITY_MAP[a.visibility] || VISIBILITY_MAP.public_quotable;
+                const isExample = /\[教学示例\]|【教学示例】/.test(a.title);
                 return (
-                  <div key={a.id} className={`ks-card p-3.5 space-y-1.5 text-xs ${a.revoked ? 'opacity-65 border-rose-300' : ''}`}>
-                    <div className="flex items-start justify-between gap-2">
+                  <div
+                    key={a.id}
+                    className={`ks-card-interactive p-4 space-y-2 text-xs ${a.revoked ? 'opacity-65 border-rose-300' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-sm">{a.title}</span>
+                        {isExample && (
+                          <span className="ks-badge bg-secondary text-muted-foreground border border-border/80 text-[10px]">示例</span>
+                        )}
+                        <span className="font-semibold text-sm text-foreground">{cleanExamplePrefix(a.title)}</span>
                         <span className={`ks-badge ${vm.cls}`}>{vm.label}</span>
-                        <span className="ks-badge bg-secondary">{a.asset_type}</span>
-                        {a.reusable_prep && <span className="ks-badge bg-indigo-100 text-indigo-800">可复用省{a.reuse_minutes_saved}分</span>}
+                        <span className="ks-badge bg-secondary text-secondary-foreground">
+                          {ASSET_TYPE_LABELS[a.asset_type] || a.asset_type}
+                        </span>
+                        {a.reusable_prep && (
+                          <span className="ks-badge bg-primary/10 text-primary border border-primary/20 tabular-nums">
+                            <Clock className="w-3 h-3" /> 复用省 {a.reuse_minutes_saved} 分
+                          </span>
+                        )}
                         {a.revoked && <span className="ks-badge bg-rose-600 text-white">已撤回权限</span>}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        <button type="button" onClick={() => handleRevokeAsset(a)} className="ks-btn-secondary text-xs py-1 px-2">
+                        <button type="button" onClick={() => handleRevokeAsset(a)} className="ks-btn-secondary text-[11px] py-1 px-2.5">
                           <ShieldOff className="w-3 h-3" /> {a.revoked ? '恢复' : '撤回权限'}
                         </button>
-                        <button type="button" onClick={() => handleDeleteAsset(a.id)} className="ks-btn-ghost p-1 text-rose-600" aria-label="删除素材">
+                        <button type="button" onClick={() => handleDeleteAsset(a.id)} className="ks-btn-ghost p-1.5 hover:text-rose-600" aria-label="删除素材">
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
-                    <p className="text-muted-foreground">{a.content}</p>
-                    <div className="text-[11px] text-muted-foreground">编号：{a.id} · 来源：{a.source_ref}</div>
+                    <p className="text-muted-foreground leading-relaxed">{a.content}</p>
+                    <div className="text-[11px] text-muted-foreground/80 font-mono">
+                      {a.id} · 来源：{a.source_ref}
+                    </div>
                   </div>
                 );
               })
@@ -540,15 +615,15 @@ export default function VaultPage() {
         </div>
       )}
 
-      {/* Tab: Kernels with Tree Category Filter + Card/List + Annotations & Timeline */}
+      {/* Tab: Kernels */}
       {tab === 'kernels' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-4 space-y-3 h-fit">
-            <div className="ks-card p-3.5 space-y-2 text-xs">
-              <div className="font-semibold text-sm flex items-center gap-1.5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-4 space-y-4 h-fit sticky top-20">
+            <div className="ks-card p-4 space-y-2.5 text-xs">
+              <div className="font-semibold text-sm flex items-center gap-2">
                 <FolderTree className="w-4 h-4 text-primary" /> 母题树形分类
               </div>
-              <div className="space-y-1 pl-1">
+              <div className="space-y-1">
                 {kernelTreeNodes.map((cat) => {
                   const cnt = cat === '全部' ? kernels.length : kernels.filter((k) => k.category === cat).length;
                   return (
@@ -556,19 +631,21 @@ export default function VaultPage() {
                       key={cat}
                       type="button"
                       onClick={() => setTreeCategory(cat)}
-                      className={`w-full flex items-center justify-between rounded px-2.5 py-1.5 text-left transition-colors ${
-                        treeCategory === cat ? 'bg-primary text-primary-foreground font-medium' : 'hover:bg-accent'
+                      className={`w-full flex items-center justify-between rounded-lg px-3 py-2 text-left transition-colors ${
+                        treeCategory === cat
+                          ? 'bg-primary text-primary-foreground font-medium shadow-sm'
+                          : 'hover:bg-secondary/70 text-foreground'
                       }`}
                     >
-                      <span>{cat === '全部' ? '└ 全部母题' : `   ├ ${cat}`}</span>
-                      <span className="font-mono text-[11px]">{cnt}</span>
+                      <span>{cat === '全部' ? '全部母题' : `├ ${cat}`}</span>
+                      <span className="font-mono text-[11px] tabular-nums opacity-85">{cnt}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <form onSubmit={handleCreateKernel} className="ks-card p-4 space-y-2.5 text-xs">
+            <form onSubmit={handleCreateKernel} className="ks-card p-5 space-y-2.5 text-xs">
               <h2 className="text-sm font-semibold">新建 L3 长期母题</h2>
               <input value={kernelName} onChange={(e) => setKernelName(e.target.value)} placeholder="母题名称" className="ks-input text-xs" required />
               <select value={kernelCat} onChange={(e) => setKernelCat(e.target.value)} className="ks-input text-xs">
@@ -584,13 +661,13 @@ export default function VaultPage() {
             </form>
           </div>
 
-          <div className={viewMode === 'list' ? 'lg:col-span-8 space-y-2' : 'lg:col-span-8 grid grid-cols-1 md:grid-cols-2 gap-3 h-fit'}>
+          <div className={viewMode === 'list' ? 'lg:col-span-8 space-y-2.5' : 'lg:col-span-8 grid grid-cols-1 md:grid-cols-2 gap-3.5 h-fit'}>
             {filteredKernels.map((k) => (
-              <div key={k.id} className="ks-card p-3.5 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm">{k.name}</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="ks-badge bg-secondary">{k.category}</span>
+              <div key={k.id} className="ks-card-interactive p-4 space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-semibold text-[14px] leading-snug text-foreground">{k.name}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="ks-badge bg-secondary text-secondary-foreground">{k.category}</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -604,27 +681,27 @@ export default function VaultPage() {
                           setEditKernelTimelineNote('');
                         }
                       }}
-                      className="ks-btn-ghost py-0.5 px-1.5 text-[11px]"
+                      className="ks-btn-ghost py-1 px-2 text-[11px]"
                     >
                       <Edit3 className="w-3 h-3" /> 批注
                     </button>
                   </div>
                 </div>
-                <p className="text-foreground">{k.life_insight}</p>
-                {k.counterexample && <p className="text-muted-foreground">反例：{k.counterexample}</p>}
+                <p className="text-foreground/90 leading-relaxed">{k.life_insight}</p>
+                {k.counterexample && <p className="text-muted-foreground leading-relaxed">反例：{k.counterexample}</p>}
                 {k.annotations && (
-                  <p className="rounded bg-amber-50/70 dark:bg-amber-950/30 px-2 py-1 text-amber-900 dark:text-amber-200">
+                  <p className="rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/60 px-2.5 py-1.5 text-amber-900 dark:text-amber-200">
                     用户批注：{k.annotations}
                   </p>
                 )}
-                <div className="text-[11px] text-muted-foreground">
+                <div className="text-[11px] text-muted-foreground pt-1">
                   三场景：{k.scenarios.join(' ｜ ')}
                 </div>
                 {k.timeline && k.timeline.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-1 border-t text-[10px] text-muted-foreground">
+                  <div className="flex flex-wrap gap-1 pt-2 border-t border-border/70 text-[10px] text-muted-foreground">
                     <span>时间线：</span>
                     {k.timeline.slice(-4).map((tl, idx) => (
-                      <span key={idx} className="px-1.5 py-0.5 rounded bg-secondary/50">
+                      <span key={idx} className="px-2 py-0.5 rounded-md bg-secondary/70">
                         {tl.date} {tl.note}
                       </span>
                     ))}
@@ -632,33 +709,11 @@ export default function VaultPage() {
                 )}
 
                 {editingKernelId === k.id && (
-                  <div className="border-t pt-2 space-y-2">
-                    <textarea
-                      rows={2}
-                      value={editKernelInsight}
-                      onChange={(e) => setEditKernelInsight(e.target.value)}
-                      placeholder="生活化洞察"
-                      className="ks-input text-xs"
-                    />
-                    <input
-                      value={editKernelCounter}
-                      onChange={(e) => setEditKernelCounter(e.target.value)}
-                      placeholder="反例边界"
-                      className="ks-input text-xs"
-                    />
-                    <textarea
-                      rows={2}
-                      value={editKernelAnnotation}
-                      onChange={(e) => setEditKernelAnnotation(e.target.value)}
-                      placeholder="补充个人批注、历史验证记录或切入角度..."
-                      className="ks-input text-xs"
-                    />
-                    <input
-                      value={editKernelTimelineNote}
-                      onChange={(e) => setEditKernelTimelineNote(e.target.value)}
-                      placeholder="本次时间线记录说明（如：秋招实测收藏率提升）"
-                      className="ks-input text-xs"
-                    />
+                  <div className="ks-animate-in border-t border-border pt-3 space-y-2">
+                    <textarea rows={2} value={editKernelInsight} onChange={(e) => setEditKernelInsight(e.target.value)} placeholder="生活化洞察" className="ks-input text-xs" />
+                    <input value={editKernelCounter} onChange={(e) => setEditKernelCounter(e.target.value)} placeholder="反例边界" className="ks-input text-xs" />
+                    <textarea rows={2} value={editKernelAnnotation} onChange={(e) => setEditKernelAnnotation(e.target.value)} placeholder="补充个人批注、历史验证记录或切入角度..." className="ks-input text-xs" />
+                    <input value={editKernelTimelineNote} onChange={(e) => setEditKernelTimelineNote(e.target.value)} placeholder="本次时间线记录说明（如：秋招实测收藏率提升）" className="ks-input text-xs" />
                     <div className="flex justify-end gap-1.5">
                       <button type="button" onClick={() => setEditingKernelId(null)} className="ks-btn-ghost text-xs">
                         取消
@@ -675,33 +730,33 @@ export default function VaultPage() {
         </div>
       )}
 
-      {/* Tab: Formats + Create Custom Format */}
+      {/* Tab: Formats */}
       {tab === 'formats' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center">
-            <span className="text-xs text-muted-foreground">内置 5 套经典栏目与表达形式，并支持自定义可复用栏目。</span>
+          <div className="flex flex-wrap justify-between items-center gap-2">
+            <span className="text-xs text-muted-foreground">内置经典栏目容器与表达形式，支持自由扩展可复用栏目模板。</span>
             <button type="button" onClick={() => setShowNewFormat((v) => !v)} className="ks-btn-primary text-xs">
               <Plus className="w-3.5 h-3.5" /> {showNewFormat ? '收起表单' : '新建自定义栏目/形式'}
             </button>
           </div>
 
           {showNewFormat && (
-            <form onSubmit={handleCreateFormat} className="ks-card p-4 space-y-2.5 text-xs">
+            <form onSubmit={handleCreateFormat} className="ks-animate-in ks-card p-5 space-y-3 text-xs">
               <h2 className="text-sm font-semibold">新建自定义表达形式 / 栏目模板</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <input value={fmtName} onChange={(e) => setFmtName(e.target.value)} placeholder="栏目名称（如：三分钟避坑黑板报）" className="ks-input text-xs" required />
                 <input value={fmtPayoff} onChange={(e) => setFmtPayoff(e.target.value)} placeholder="兑现时机（如：第20-30秒）" className="ks-input text-xs" />
-                <input type="number" min={5} value={fmtCost} onChange={(e) => setFmtCost(Number(e.target.value) || 35)} placeholder="默认工时(分钟)" className="ks-input text-xs" />
+                <input type="number" min={5} value={fmtCost} onChange={(e) => setFmtCost(Number(e.target.value) || 35)} placeholder="默认工时(分钟)" className="ks-input text-xs tabular-nums" />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input value={fmtTopics} onChange={(e) => setFmtTopics(e.target.value)} placeholder="适用题材（如：决策对比、避坑清单）" className="ks-input text-xs" />
                 <input value={fmtOpening} onChange={(e) => setFmtOpening(e.target.value)} placeholder="固定开场句式或画面" className="ks-input text-xs" />
                 <input value={fmtVisual} onChange={(e) => setFmtVisual(e.target.value)} placeholder="视觉规则（如：白纸黑笔俯拍）" className="ks-input text-xs" />
                 <input value={fmtMinimal} onChange={(e) => setFmtMinimal(e.target.value)} placeholder="最简拍法（如：手机支架+A4纸）" className="ks-input text-xs" />
               </div>
-              <div className="flex items-center justify-between">
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={fmtCamera} onChange={(e) => setFmtCamera(e.target.checked)} />
+              <div className="flex items-center justify-between pt-1">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={fmtCamera} onChange={(e) => setFmtCamera(e.target.checked)} className="rounded accent-primary" />
                   需要真人出镜
                 </label>
                 <button type="submit" className="ks-btn-primary text-xs">保存自定义形式</button>
@@ -709,22 +764,28 @@ export default function VaultPage() {
             </form>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {formats.map((f) => (
-              <div key={f.id} className="ks-card p-4 space-y-2 text-xs">
+              <div key={f.id} className="ks-card-interactive p-5 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm">{f.name}</span>
-                  <div className="flex items-center gap-1">
-                    {!f.is_builtin && <span className="ks-badge bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">自定义</span>}
-                    <span className="ks-badge bg-secondary">{f.default_cost_minutes} 分钟</span>
+                  <span className="font-semibold text-[15px] text-foreground">{f.name}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!f.is_builtin && (
+                      <span className="ks-badge bg-primary/10 text-primary border border-primary/20">自定义</span>
+                    )}
+                    <span className="ks-badge bg-secondary text-muted-foreground tabular-nums">
+                      <Clock className="w-3 h-3" /> {f.default_cost_minutes} 分
+                    </span>
                   </div>
                 </div>
-                <p><strong>适用题材：</strong>{f.suitable_topics}</p>
-                <p><strong>固定开场：</strong>{f.fixed_opening}</p>
-                <p><strong>视觉规则：</strong>{f.visual_rules}</p>
-                <p><strong>兑现时机：</strong>{f.payoff_timing}</p>
-                <p><strong>最简拍法：</strong>{f.minimal_shoot_method}</p>
-                <p className="text-[11px] text-muted-foreground border-t pt-1.5">{f.observed_vs_hypothesized}</p>
+                <div className="space-y-1.5 text-muted-foreground leading-relaxed">
+                  <p><strong className="text-foreground">适用题材：</strong>{f.suitable_topics}</p>
+                  <p><strong className="text-foreground">固定开场：</strong>{f.fixed_opening}</p>
+                  <p><strong className="text-foreground">视觉规则：</strong>{f.visual_rules}</p>
+                  <p><strong className="text-foreground">兑现时机：</strong>{f.payoff_timing}</p>
+                  <p><strong className="text-foreground">最简拍法：</strong>{f.minimal_shoot_method}</p>
+                </div>
+                <p className="text-[11px] text-muted-foreground/80 border-t border-border/70 pt-2">{f.observed_vs_hypothesized}</p>
               </div>
             ))}
           </div>
@@ -733,24 +794,32 @@ export default function VaultPage() {
 
       {/* Tab: Asset Reuse */}
       {tab === 'reuse' && (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {reuseRecords.map((r) => (
-            <div key={r.asset_id} className="ks-card p-3 text-xs flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <span className="font-semibold">{r.title}</span>
-                <span className="ml-2 text-muted-foreground">
-                  权限：{r.visibility} {r.revoked ? '（已撤回）' : ''} · 被引用 {r.reference_count} 次
-                </span>
+            <div key={r.asset_id} className="ks-card p-4 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="font-semibold text-sm text-foreground">{cleanExamplePrefix(r.title)}</div>
+                <div className="text-muted-foreground tabular-nums">
+                  权限：{VISIBILITY_MAP[r.visibility]?.label || r.visibility} {r.revoked ? '（已撤回）' : ''} · 被引用 {r.reference_count} 次
+                </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {r.references.map((ref) => (
-                  <span
-                    key={ref.draft_id}
-                    className={`ks-badge ${ref.needs_review ? 'bg-rose-100 text-rose-800' : 'bg-secondary'}`}
-                  >
-                    {ref.title.slice(0, 22)} {ref.needs_review ? '⚠️待复核' : ''}
-                  </span>
-                ))}
+                {r.references.length === 0 ? (
+                  <span className="text-muted-foreground">尚未被草稿引用</span>
+                ) : (
+                  r.references.map((ref) => (
+                    <span
+                      key={ref.draft_id}
+                      className={`ks-badge border ${
+                        ref.needs_review
+                          ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800'
+                          : 'bg-secondary text-foreground border-border/70'
+                      }`}
+                    >
+                      {ref.title.slice(0, 22)} {ref.needs_review ? '· 待复核' : ''}
+                    </span>
+                  ))
+                )}
               </div>
             </div>
           ))}

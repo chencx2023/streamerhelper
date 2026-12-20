@@ -293,6 +293,7 @@ class DraftGenerateRequest(BaseModel):
     platform: str = "抖音"
     selected_angle_index: int = Field(default=0, ge=0, le=3)
     custom_angle: dict[str, str] | None = None
+    previewed_angles: list[dict[str, Any]] | None = None
     include_interactive_tool: bool = False
     include_visual_prompts: bool = False
 
@@ -389,4 +390,4 @@ class LlmConfigUpdate(BaseModel):
     api_key: str | None = None  # 只写，响应只返回掩码
     daily_budget_usd: float = Field(default=2.0, ge=0.0, le=500.0)
     per_task_budget_usd: float = Field(default=0.3, ge=0.0, le=50.0)
-    timeout_seconds: float = Field(default=30.0, ge=3.0, le=120.0)
+    timeout_seconds: float = Field(default=60.0, ge=3.0, le=180.0)

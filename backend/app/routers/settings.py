@@ -23,7 +23,7 @@ from app.models import (
     utcnow,
 )
 from app.schemas import LlmConfigUpdate
-from app.services.llm import ensure_llm_config, test_llm_connection, update_llm_config
+from app.services.llm import ensure_llm_config, get_llm_engine_status, test_llm_connection, update_llm_config
 from app.services.search import upsert_search_doc
 from app.services.tasks import cancel_job, sse_event_stream
 
@@ -38,6 +38,7 @@ def health_check(db: Session = Depends(get_db)):
         "offline_mode": settings.offline_mode,
         "db_path": str(settings.resolved_db_path),
         "project_count": proj_count,
+        "llm_status": get_llm_engine_status(db),
         "timestamp": utcnow().isoformat(),
     }
 
@@ -98,12 +99,15 @@ def put_scheduler_settings(payload: SchedulerConfigUpdate, db: Session = Depends
 @router.get("/settings/llm")
 def get_llm_settings(db: Session = Depends(get_db)):
     cfg = ensure_llm_config(db)
+    status = get_llm_engine_status(db)
     return {
         "provider": cfg.provider,
         "base_url": cfg.base_url,
         "model_name": cfg.model_name,
         "api_key_masked": cfg.api_key_masked,
         "has_key": cfg.has_key,
+        "persisted": status["persisted"],
+        "engine_status": status,
         "daily_budget_usd": cfg.daily_budget_usd,
         "per_task_budget_usd": cfg.per_task_budget_usd,
         "timeout_seconds": cfg.timeout_seconds,

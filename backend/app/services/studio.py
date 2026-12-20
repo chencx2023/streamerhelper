@@ -42,6 +42,11 @@ def estimate_spoken_seconds(text: str, min_sec: int = 3) -> int:
     return max(min_sec, int(math.ceil(len(clean) / CHARS_PER_SECOND)))
 
 
+def _fmt_mmss(sec: int) -> str:
+    s = max(0, int(sec or 0))
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
 def strip_cliches(text: str) -> str:
     out = text or ""
     for phrase in BANNED_CLICHES:
@@ -175,7 +180,11 @@ def build_interactive_tool_spec(topic: str, has_artifact: bool, artifact_title: 
         if has_artifact
         else "【当前无可用成品，严禁口播说「点主页就能用」】视频内先用手算 3 行公式或引导观众评论区留下 2 个数字，由博主或后续成品统一回复。"
     )
-    html_prompt = f"""请帮我生成一个单文件 HTML 互动小工具（不依赖任何后端服务与外部 CDN），主题围绕「{topic}」：
+    topic_lower = (topic or "").lower()
+    is_offer_commute = any(k in topic_lower for k in ("offer", "通勤", "时薪", "月薪", "租房", "跳槽"))
+
+    if is_offer_commute:
+        html_prompt = f"""请帮我生成一个单文件 HTML 互动小工具（不依赖任何后端服务与外部 CDN），主题围绕「{topic}」：
 1. 页面与移动端布局：纯 HTML + CSS + 原生 JavaScript 写在同一个 .html 文件内；适配 375px 手机竖屏和桌面端，字号清晰，输入项不超过 4 个。
 2. 核心输入与规则：
    - 输入 A（如选项一月薪与每日往返通勤小时）与输入 B（选项二月薪与通勤小时），支持自定义每月工作天数（默认 22 天）与每日工时（默认 8 小时）。
@@ -188,20 +197,45 @@ def build_interactive_tool_spec(topic: str, has_artifact: bool, artifact_title: 
    - 算例 1（教学默认）：A=12000元/通勤3h vs B=10000元/通勤0.5h（22天×8h -> A 49.59元/h, B 53.48元/h, 增量 36.36元/h）。
    - 算例 2（同通勤比月薪）：验证差额为正且无除零异常。
    - 算例 3（非法输入 0 天或负数）：验证友好报错拦截。"""
+        return {
+            "enabled": True,
+            "has_live_artifact": has_artifact,
+            "inputs": ["选项 A 关键参数（如月薪/往返通勤小时）", "选项 B 关键参数", "每月工作天数与日工时（默认 22天×8h）"],
+            "rules": "按真实占用总时长（工作+通勤）计算真实时薪与增量每小时收益，明确排除隐性加班并防除零",
+            "outputs": ["两条可视化时间条对比", "真实时薪与增量时薪数字卡片", "可截图的一句话结论"],
+            "screenshot_copy": "多拿 2000 元，换走每月 55 小时，增量时薪 36.36 元（仅计工作与通勤教学口径）",
+            "video_demo_point": "第 10~25 秒先展示两个时间条的结果反差，再演示拖动一个滑块看数字瞬间翻转",
+            "discovery_path": discovery_path,
+            "measurement_metric": (
+                "可归因首次完成数 + 完成数/独立打开人数（未上线成品前，严禁把评论数当成工具使用数）"
+            ),
+            "fallback_without_artifact": "手算 3 步公式卡片或评论区格式自测（月薪/往返分钟），不虚构主页链接",
+            "single_file_html_prompt": html_prompt,
+        }
 
+    html_prompt = f"""请帮我生成一个单文件 HTML 互动小工具（不依赖任何后端服务与外部 CDN），主题围绕「{topic}」：
+1. 页面与移动端布局：纯 HTML + CSS + 原生 JavaScript 写在同一个 .html 文件内；适配 375px 手机竖屏和桌面端，界面简约清晰，核心输入项不超过 4 个。
+2. 核心输入与实时反馈：
+   - 围绕「{topic}」设置 2~3 个最关键的现状参数或选项开关，用户拖动滑块/填入数字后实时渲染方案 A vs 方案 B 的清晰对比条与风险提示。
+   - 明确展示计算/判定前提与不适用边界，避免给出绝对化误导结论。
+3. 隐私与异常输入处理：
+   - 所有数据仅在浏览器本地内存计算，绝不上传服务器，页面底部注明「本地计算，不收集数据」。
+   - 对空值、负数、0、超长数字给出中文友好提示，严禁出现 NaN 或 Infinity。
+4. 截图分享卡片区：自动生成一段 40 字以内、可直接截图发评论区/朋友圈的结果摘要卡片。
+5. 内置 3 组一键切换示例（常规场景 / 边界反例 / 非法输入拦截测试），方便视频录制直接演示。"""
     return {
         "enabled": True,
         "has_live_artifact": has_artifact,
-        "inputs": ["选项 A 关键参数（如月薪/往返通勤小时）", "选项 B 关键参数", "每月工作天数与日工时（默认 22天×8h）"],
-        "rules": "按真实占用总时长（工作+通勤）计算真实时薪与增量每小时收益，明确排除隐性加班并防除零",
-        "outputs": ["两条可视化时间条对比", "真实时薪与增量时薪数字卡片", "可截图的一句话结论"],
-        "screenshot_copy": "多拿 2000 元，换走每月 55 小时，增量时薪 36.36 元（仅计工作与通勤教学口径）",
-        "video_demo_point": "第 10~25 秒先展示两个时间条的结果反差，再演示拖动一个滑块看数字瞬间翻转",
+        "inputs": [f"围绕「{topic[:16]}」的 2~3 个核心参数", "自定义边界条件/权重滑块"],
+        "rules": f"围绕「{topic[:20]}」即时对比不同方案的耗时、成本或防错风险，明确标注假设口径并防止非法输入",
+        "outputs": ["可视化方案对比条", "核心结论数字卡片", "可截图的一句话分享摘要"],
+        "screenshot_copy": f"围绕「{topic[:18]}」30 秒测完方案差价与避坑要点（本地离线测算）",
+        "video_demo_point": "第 10~25 秒先给直观对比结果，再现场切换一个参数演示结论如何翻转",
         "discovery_path": discovery_path,
         "measurement_metric": (
             "可归因首次完成数 + 完成数/独立打开人数（未上线成品前，严禁把评论数当成工具使用数）"
         ),
-        "fallback_without_artifact": "手算 3 步公式卡片或评论区格式自测（月薪/往返分钟），不虚构主页链接",
+        "fallback_without_artifact": "视频内展示 3 步手算/检查卡片，或请观众在评论区留 2 个参数做实测演示，不虚构主页链接",
         "single_file_html_prompt": html_prompt,
     }
 
@@ -218,6 +252,7 @@ def generate_production_draft(
     platform: str = "抖音",
     selected_angle_index: int = 0,
     custom_angle: dict[str, str] | None = None,
+    previewed_angles: list[dict[str, Any]] | None = None,
     include_interactive_tool: bool = False,
     include_visual_prompts: bool = False,
 ) -> tuple[ProductionDraft, DraftVersion]:
@@ -282,7 +317,11 @@ def generate_production_draft(
     forbidden = brief.forbidden_zones if brief else ""
     locked_brief_items = json.loads(brief.locked_items_json) if (brief and brief.locked_items_json) else []
 
-    angles = build_three_angles(topic, audience, goal, [a.title for a in public_assets])
+    angles = (
+        [dict(a, index=i) for i, a in enumerate(previewed_angles[:3])]
+        if previewed_angles and len(previewed_angles) >= 1
+        else build_three_angles(topic, audience, goal, [a.title for a in public_assets])
+    )
     if custom_angle:
         chosen_angle = {
             "index": 3,
@@ -396,7 +435,7 @@ def generate_production_draft(
             seg["ai_prompts"] = {}
 
     storyboard = _recalculate_timeline(raw_segments, respect_locked=False)
-    audit = audit_storyboard(storyboard, hooks[0]["text"], forbidden_zones=forbidden, has_artifact=has_artifact)
+    audit = audit_storyboard(storyboard, storyboard[0]["spoken_text"], forbidden_zones=forbidden, has_artifact=has_artifact)
 
     # Platform specific packaging
     if platform == "小红书":
@@ -415,10 +454,10 @@ def generate_production_draft(
         platform_pack = {
             "platform": "B站",
             "chapters": [
-                {"time": "00:00", "label": "结论前置与对比画面"},
-                {"time": f"00:{storyboard[1]['start_sec']:02d}", "label": "常见直觉误区拆解"},
-                {"time": f"00:{storyboard[2]['start_sec']:02d}", "label": "完整样例实操与口径前提"},
-                {"time": f"00:{storyboard[3]['start_sec']:02d}", "label": "边界反例与下期预告"},
+                {"time": _fmt_mmss(storyboard[0]["start_sec"]), "label": "结论前置与对比画面"},
+                {"time": _fmt_mmss(storyboard[1]["start_sec"]), "label": "常见直觉误区拆解"},
+                {"time": _fmt_mmss(storyboard[2]["start_sec"]), "label": "完整样例实操与口径前提"},
+                {"time": _fmt_mmss(storyboard[3]["start_sec"]), "label": "边界反例与下期预告"},
             ],
             "demo_assets": [primary_asset_ref],
         }
@@ -503,6 +542,451 @@ def generate_production_draft(
     return draft, ver
 
 
+def _build_persona_context(
+    account: Account,
+    fmt: FormatTemplate | None,
+    kernels: list[Kernel],
+    public_assets: list[Asset],
+    forbidden: str,
+    locked_sentence: str,
+) -> dict[str, Any]:
+    return {
+        "account_name": account.name,
+        "platform": account.platform,
+        "background": account.background or "",
+        "target_audience": account.target_audience or "",
+        "value_promise": account.value_promise or "",
+        "expertise_boundary": account.expertise_boundary or "",
+        "camera_privacy_limits": account.camera_privacy_limits or "可出镜",
+        "equipment_budget": account.equipment_budget or "",
+        "extracted_style": json.loads(account.extracted_style_json or "{}"),
+        "style_sliders_0_to_100": {
+            "empathy_共情温度": account.style_empathy,
+            "sharpness_锐度金句": account.style_sharpness,
+            "absurdity_荒诞反差": account.style_absurdity,
+            "reflection_反思留白": account.style_reflection,
+            "practicality_硬核实操": account.style_practicality,
+        },
+        "selected_format_container": (
+            {
+                "name": fmt.name,
+                "fixed_opening": fmt.fixed_opening,
+                "visual_rules": fmt.visual_rules,
+                "minimal_shoot_method": fmt.minimal_shoot_method,
+                "default_cost_minutes": fmt.default_cost_minutes,
+            }
+            if fmt
+            else None
+        ),
+        "linked_kernels": [
+            {"name": k.name, "category": k.category, "life_insight": k.life_insight}
+            for k in kernels
+        ],
+        "authorized_public_assets": [
+            {"id": a.id, "type": a.asset_type, "title": a.title, "content": a.content[:220]}
+            for a in public_assets[:6]
+        ],
+        "forbidden_words_blacklist": [
+            *BANNED_CLICHES,
+            *[w.strip() for w in (forbidden or "").replace("，", ",").split(",") if w.strip()],
+        ],
+        "locked_opening_sentence": locked_sentence or None,
+    }
+
+
+async def build_three_angles_smart(
+    db: Session,
+    project_id: str,
+    account: Account,
+    topic: str,
+    audience: str,
+    goal: str,
+    public_assets: list[Asset],
+    fmt: FormatTemplate | None = None,
+) -> tuple[list[dict[str, Any]], str, str]:
+    """Generate 3 differentiated angles via live LLM when configured, falling back to deterministic templates."""
+    from app.services.llm import PersonaAnglesSchema, is_live_llm_configured, run_structured_step
+
+    fallback_angles = lambda: {  # noqa: E731
+        "angles": build_three_angles(topic, audience, goal, [a.title for a in public_assets])
+    }
+    if not is_live_llm_configured(db):
+        return fallback_angles()["angles"], "local_rules", "无密钥本地规则接管"
+
+    user_prompt = json.dumps(
+        {
+            "topic": topic,
+            "goal": goal,
+            "audience": audience,
+            "persona": _build_persona_context(account, fmt, [], public_assets, "", ""),
+        },
+        ensure_ascii=False,
+    )
+    res = await run_structured_step(
+        db=db,
+        project_id=project_id,
+        step_name="persona_angles_generate",
+        user_prompt=user_prompt,
+        schema_cls=PersonaAnglesSchema,
+        local_fallback_fn=fallback_angles,
+    )
+    angles_out: list[dict[str, Any]] = []
+    for i, item in enumerate((res["data"].get("angles") or [])[:3]):
+        d = dict(item)
+        d["index"] = i
+        d["name"] = strip_cliches(str(d.get("name") or f"立意 {i + 1}"))
+        d["core_point"] = strip_cliches(str(d.get("core_point") or ""))
+        angles_out.append(d)
+    if len(angles_out) < 3:
+        angles_out = fallback_angles()["angles"]
+    return angles_out, str(res.get("mode", "local_rules")), str(res.get("fallback_scope", ""))
+
+
+async def generate_production_draft_smart(
+    db: Session,
+    project_id: str,
+    account_id: str,
+    recommendation_id: str | None = None,
+    brief_id: str | None = None,
+    custom_topic: str = "",
+    kernel_ids: list[str] | None = None,
+    format_id: str | None = None,
+    platform: str = "抖音",
+    selected_angle_index: int = 0,
+    custom_angle: dict[str, str] | None = None,
+    previewed_angles: list[dict[str, Any]] | None = None,
+    include_interactive_tool: bool = False,
+    include_visual_prompts: bool = False,
+) -> tuple[ProductionDraft, DraftVersion]:
+    """
+    Generate complete production package using live LLM (`persona_storyboard_generate`) when configured;
+    falls back seamlessly to local deterministic rule engine if unconfigured or on provider failure.
+    """
+    from app.services.llm import PersonaStoryboardSchema, is_live_llm_configured, run_structured_step
+
+    if not is_live_llm_configured(db):
+        return generate_production_draft(
+            db=db,
+            project_id=project_id,
+            account_id=account_id,
+            recommendation_id=recommendation_id,
+            brief_id=brief_id,
+            custom_topic=custom_topic,
+            kernel_ids=kernel_ids,
+            format_id=format_id,
+            platform=platform,
+            selected_angle_index=selected_angle_index,
+            custom_angle=custom_angle,
+            previewed_angles=previewed_angles,
+            include_interactive_tool=include_interactive_tool,
+            include_visual_prompts=include_visual_prompts,
+        )
+
+    # Validate ownership & load all persona/brief/format/kernel/asset context
+    account = db.query(Account).filter(Account.id == account_id, Account.project_id == project_id).first()
+    if not account:
+        raise ValueError("账号不存在或不属于当前项目")
+
+    rec: Recommendation | None = None
+    if recommendation_id:
+        rec = db.query(Recommendation).filter(Recommendation.id == recommendation_id, Recommendation.project_id == project_id).first()
+
+    brief: Brief | None = None
+    if brief_id:
+        brief = db.query(Brief).filter(Brief.id == brief_id, Brief.project_id == project_id).first()
+    elif rec and rec.brief_id:
+        brief = db.query(Brief).filter(Brief.id == rec.brief_id, Brief.project_id == project_id).first()
+
+    fmt: FormatTemplate | None = None
+    fid = format_id or (rec.format_id if rec else None)
+    if fid:
+        fmt = (
+            db.query(FormatTemplate)
+            .filter(
+                FormatTemplate.id == fid,
+                (FormatTemplate.project_id == project_id) | (FormatTemplate.project_id.is_(None)),
+            )
+            .first()
+        )
+        if not fmt:
+            raise ValueError("表达形式不存在或不属于当前项目")
+
+    kernels: list[Kernel] = []
+    if kernel_ids:
+        kernels = db.query(Kernel).filter(Kernel.project_id == project_id, Kernel.id.in_(kernel_ids)).all()
+        if len(kernels) != len(set(kernel_ids)):
+            raise ValueError("引用的母题不存在或不属于当前项目")
+
+    public_assets = (
+        db.query(Asset)
+        .filter(
+            Asset.project_id == project_id,
+            Asset.revoked.is_(False),
+            Asset.visibility == "public_quotable",
+        )
+        .order_by(Asset.created_at.desc())
+        .all()
+    )
+    has_artifact = any(a.asset_type == "artifact" for a in public_assets)
+    artifact_asset = next((a for a in public_assets if a.asset_type == "artifact"), None)
+
+    card = json.loads(rec.card_payload_json) if (rec and rec.card_payload_json) else {}
+    topic = (
+        custom_topic.strip()
+        or card.get("what_to_shoot", {}).get("title")
+        or (brief.core_judgment if brief else "")
+        or "把模糊选择折算成可比数字"
+    )
+    audience = card.get("what_to_shoot", {}).get("target_audience") or account.target_audience or "需要立刻做决定的目标观众"
+    goal = (brief.primary_goal if brief else None) or account.primary_goal or "followers"
+    forbidden = brief.forbidden_zones if brief else ""
+    locked_brief_items = json.loads(brief.locked_items_json) if (brief and brief.locked_items_json) else []
+    locked_sentence = next((it.get("text", "") for it in locked_brief_items if it.get("kind") == "sentence"), "")
+
+    selected_preview_angle = (
+        previewed_angles[selected_angle_index]
+        if (previewed_angles and 0 <= selected_angle_index < len(previewed_angles))
+        else None
+    )
+    user_prompt = json.dumps(
+        {
+            "topic": topic,
+            "target_platform": platform,
+            "primary_goal": goal,
+            "target_audience": audience,
+            "selected_angle_index": selected_angle_index,
+            "chosen_angle_must_follow": custom_angle or selected_preview_angle,
+            "custom_angle": custom_angle,
+            "has_live_artifact": has_artifact,
+            "include_interactive_tool": include_interactive_tool,
+            "include_visual_prompts": include_visual_prompts,
+            "recommendation_hints": card.get("how_to_shoot") or {},
+            "persona_context": _build_persona_context(account, fmt, kernels, public_assets, forbidden, locked_sentence),
+        },
+        ensure_ascii=False,
+    )
+
+    llm_res = await run_structured_step(
+        db=db,
+        project_id=project_id,
+        step_name="persona_storyboard_generate",
+        user_prompt=user_prompt,
+        schema_cls=PersonaStoryboardSchema,
+        local_fallback_fn=lambda: {"__fallback__": True},
+    )
+    if llm_res["mode"] == "local_rules" or llm_res["data"].get("__fallback__"):
+        draft, ver = generate_production_draft(
+            db=db,
+            project_id=project_id,
+            account_id=account_id,
+            recommendation_id=recommendation_id,
+            brief_id=brief_id,
+            custom_topic=custom_topic,
+            kernel_ids=kernel_ids,
+            format_id=format_id,
+            platform=platform,
+            selected_angle_index=selected_angle_index,
+            custom_angle=custom_angle,
+            previewed_angles=previewed_angles,
+            include_interactive_tool=include_interactive_tool,
+            include_visual_prompts=include_visual_prompts,
+        )
+        p = json.loads(ver.payload_json)
+        p["generation_meta"] = {"mode": "local_rules", "fallback_scope": llm_res.get("fallback_scope", "")}
+        ver.payload_json = json.dumps(p, ensure_ascii=False)
+        db.commit()
+        db.refresh(ver)
+        return draft, ver
+
+    data = llm_res["data"]
+    primary_asset_ref = f"{public_assets[0].id} · {public_assets[0].title}" if public_assets else "教学算例/脱敏3行样本（明确标明口径）"
+
+    # Normalize angles & chosen angle (preserve user-previewed angles when provided)
+    if previewed_angles and len(previewed_angles) >= 3:
+        angles = [dict(a, index=i) for i, a in enumerate(previewed_angles[:3])]
+    else:
+        angles = []
+        for i, ang in enumerate(data.get("angles") or []):
+            item = dict(ang)
+            item["index"] = i
+            item["name"] = strip_cliches(str(item.get("name") or f"立意 {i + 1}"))
+            item["core_point"] = strip_cliches(str(item.get("core_point") or ""))
+            angles.append(item)
+    if custom_angle:
+        chosen_angle = {
+            "index": 3,
+            "name": custom_angle.get("name") or "用户自定义立意",
+            "audience": custom_angle.get("audience") or audience,
+            "decision_to_make": custom_angle.get("decision_to_make") or "按用户自定义方向推进",
+            "core_point": custom_angle.get("core_point") or topic,
+            "proof_method": custom_angle.get("proof_method") or "已授权个人证据",
+            "format_hint": fmt.name if fmt else "真人口播",
+            "ending": custom_angle.get("ending") or "给出可验证下一步",
+            "expected_reaction": "按主指标复盘",
+            "risk": "需核对首尾承诺一致",
+        }
+    else:
+        idx = min(max(selected_angle_index, 0), max(len(angles) - 1, 0))
+        chosen_angle = angles[idx] if angles else build_three_angles(topic, audience, goal, [a.title for a in public_assets])[0]
+
+    # Normalize 3 hooks & enforce custom format fixed_opening if provided
+    hooks_raw = data.get("hooks") or []
+    hook_types = ["结果反差", "具体问题", "视觉动作"]
+    hooks = []
+    for i in range(3):
+        h = hooks_raw[i] if i < len(hooks_raw) else {"type": hook_types[i], "text": topic}
+        txt = strip_cliches(str(h.get("text") or topic))
+        if i == 0 and fmt and fmt.fixed_opening and fmt.fixed_opening not in txt:
+            txt = f"{fmt.fixed_opening}——{txt}"
+        hooks.append({"type": str(h.get("type") or hook_types[i]), "text": txt})
+
+    # Normalize storyboard segments & enforce safety invariants
+    raw_segments: list[dict[str, Any]] = []
+    for idx_seg, seg in enumerate(data.get("storyboard") or []):
+        spoken = strip_cliches(str(seg.get("spoken_text") or ""))
+        if not has_artifact:
+            spoken = spoken.replace("点主页就能用", "先按这三步手算").replace("主页链接直接用", "在评论区留两个数字")
+        if idx_seg == 0 and locked_sentence:
+            spoken = strip_cliches(locked_sentence)
+        cam = str(seg.get("camera_action") or "桌面近景直给核心画面")
+        if idx_seg == 0 and fmt and fmt.visual_rules and fmt.visual_rules not in cam:
+            cam = f"按「{fmt.name}」视觉规则（{fmt.visual_rules}）：{cam}"
+        ai_p = seg.get("ai_prompts") or {}
+        if include_visual_prompts and not ai_p.get("jimeng"):
+            ai_p = {
+                "jimeng": f"写实镜头，{cam}，自然光线，高清构图",
+                "keling": f"稳定运镜，展示{seg.get('screen_text') or topic[:16]}，真实质感",
+                "midjourney": f"editorial photography, {seg.get('screen_text') or 'minimal desk setup'}, clean lighting --ar 9:16",
+            }
+        elif not include_visual_prompts:
+            ai_p = {}
+        raw_segments.append(
+            {
+                "index": idx_seg + 1,
+                "start_sec": 0,
+                "end_sec": 6,
+                "camera_action": cam,
+                "spoken_text": spoken or hooks[0]["text"],
+                "screen_text": strip_cliches(str(seg.get("screen_text") or "")),
+                "asset_ref": str(seg.get("asset_ref") or primary_asset_ref),
+                "emotion_sound": str(seg.get("emotion_sound") or "自然口语节奏，干脆利落"),
+                "viewer_question": str(seg.get("viewer_question") or ""),
+                "payoff_flag": bool(seg.get("payoff_flag", False)),
+                "locked": bool(idx_seg == 0 and locked_sentence),
+                "ai_prompts": ai_p,
+            }
+        )
+
+    if not any(s["payoff_flag"] for s in raw_segments) and raw_segments:
+        raw_segments[max(0, len(raw_segments) - 2)]["payoff_flag"] = True
+
+    storyboard = _recalculate_timeline(raw_segments, respect_locked=False)
+    audit = audit_storyboard(storyboard, storyboard[0]["spoken_text"], forbidden_zones=forbidden, has_artifact=has_artifact)
+
+    # Platform packaging
+    if platform == "小红书":
+        platform_pack = {
+            "platform": "小红书",
+            "carousel_slides": [
+                f"P1 封面大字：{strip_cliches(str(data.get('cover_text') or topic[:16]))}",
+                *[f"P{i + 2} {seg['screen_text'] or seg['spoken_text'][:26]}" for i, seg in enumerate(storyboard[:4])],
+            ],
+            "search_keywords": [topic[:10], "避坑清单", "真实算账", platform],
+        }
+    elif platform == "B站":
+        platform_pack = {
+            "platform": "B站",
+            "chapters": [
+                {"time": _fmt_mmss(seg["start_sec"]), "label": seg["screen_text"] or f"第 {seg['index']} 段"}
+                for seg in storyboard
+            ],
+            "demo_assets": [primary_asset_ref],
+        }
+    else:
+        platform_pack = {
+            "platform": platform,
+            "first_frame_action": storyboard[0]["camera_action"],
+            "voiceover_pace": f"预计总长 {audit['total_duration_sec']} 秒，按每秒 {CHARS_PER_SECOND} 字朗读节奏控制短句",
+        }
+
+    # Interactive tool vibe coding prompt
+    vibe_prompt = str(data.get("interactive_tool_vibe_prompt") or "").strip()
+    if include_interactive_tool or vibe_prompt:
+        base_tool = build_interactive_tool_spec(topic, has_artifact, artifact_asset.title if artifact_asset else "")
+        if vibe_prompt:
+            base_tool["single_file_html_prompt"] = vibe_prompt
+        interactive_tool = base_tool if include_interactive_tool else None
+    else:
+        interactive_tool = None
+
+    prep_list = list(data.get("prep_checklist") or [])
+    if fmt and fmt.minimal_shoot_method and not any(fmt.minimal_shoot_method in line for line in prep_list):
+        prep_list.insert(0, f"按「{fmt.name}」最简拍法准备：{fmt.minimal_shoot_method}")
+    if not prep_list:
+        prep_list = [f"核对引用素材权限：{primary_asset_ref}", "开拍前通读一遍逐字稿确认口语顺畅"]
+
+    rec_hook_idx = min(max(int(data.get("recommended_hook_index") or 0), 0), len(hooks) - 1)
+    payload: dict[str, Any] = {
+        "angles": angles,
+        "selected_angle": chosen_angle,
+        "titles": [strip_cliches(str(t)) for t in (data.get("titles") or [topic])][:3],
+        "cover_text": strip_cliches(str(data.get("cover_text") or f"{topic[:14]}｜一眼看懂")),
+        "first_frame_sketch": storyboard[0]["camera_action"],
+        "hooks": hooks,
+        "recommended_hook_index": rec_hook_idx,
+        "recommended_hook_reason": strip_cliches(str(data.get("recommended_hook_reason") or "直给核心冲突与具体画面，筛选精准目标受众。")),
+        "platform_pack": platform_pack,
+        "storyboard": storyboard,
+        "prep_checklist": prep_list,
+        "shoot_order": list(data.get("shoot_order") or ["1. 先拍核心证据特写", "2. 再拍首帧视觉动作", "3. 最后连拍口播与结尾定格"]),
+        "estimated_minutes": rec.cost_minutes if rec else (fmt.default_cost_minutes if fmt else (brief.budget_minutes if brief else 40)),
+        "pinned_comment": strip_cliches(str(data.get("pinned_comment") or f"关于「{topic[:18]}」，你现在最纠结哪一步？评论区留下具体情况。")),
+        "next_episode_promise": strip_cliches(str(data.get("next_episode_promise") or "下一期保持同框架，只新增一个真实变量做对照。")),
+        "interactive_tool": interactive_tool,
+        "interactive_tool_vibe_prompt": vibe_prompt,
+        "audit_report": audit,
+        "forbidden_zones": forbidden,
+        "has_artifact": has_artifact,
+        "generation_meta": {
+            "mode": llm_res["mode"],
+            "fallback_scope": llm_res.get("fallback_scope", ""),
+            "usage": llm_res.get("usage") or {},
+        },
+    }
+
+    used_asset_ids = [a.id for a in public_assets[:3]]
+    used_kernel_ids = kernel_ids or (json.loads(rec.kernel_ids_json) if rec else [])
+
+    draft = ProductionDraft(
+        project_id=project_id,
+        account_id=account_id,
+        recommendation_id=rec.id if rec else None,
+        brief_id=brief.id if brief else None,
+        title=topic[:220],
+        platform=platform,
+        format_id=fmt.id if fmt else None,
+        kernel_ids_json=json.dumps(used_kernel_ids, ensure_ascii=False),
+        asset_ids_json=json.dumps(used_asset_ids, ensure_ascii=False),
+        current_version_num=1,
+    )
+    db.add(draft)
+    db.flush()
+
+    ver = DraftVersion(
+        draft_id=draft.id,
+        project_id=project_id,
+        version_num=1,
+        change_summary=f"真大模型生成可编辑制作包（{llm_res['mode']}）",
+        generation_mode=f"llm:{llm_res['mode']}",
+        payload_json=json.dumps(payload, ensure_ascii=False),
+    )
+    db.add(ver)
+    db.commit()
+    db.refresh(draft)
+    db.refresh(ver)
+    return draft, ver
+
+
 def apply_draft_rewrite(
     db: Session,
     project_id: str,
@@ -575,10 +1059,18 @@ def apply_draft_rewrite(
             summary = f"第 {idx + 1} 镜去说教、删套话"
 
         elif action == "concrete_example":
-            sb[idx]["spoken_text"] = (
-                "拿具体三行样本对照：第 1 行客户张三 10:01 填表，第 2 行张三 14:20 再次填表，直接点去重会误留 10:01；按时间降序后再去重，才稳留 14:20 这条。"
-            )
-            sb[idx]["screen_text"] = "具体三行对照样例（防踩坑）"
+            topic_lower = (draft.title or "").lower()
+            if any(k in topic_lower for k in ("表格", "填表", "去重", "excel")):
+                sb[idx]["spoken_text"] = (
+                    "拿具体三行样本对照：第 1 行客户张三 10:01 填表，第 2 行张三 14:20 再次填表，直接点去重会误留 10:01；按时间降序后再去重，才稳留 14:20 这条。"
+                )
+                sb[idx]["screen_text"] = "具体三行对照样例（防踩坑）"
+            else:
+                sb[idx]["spoken_text"] = (
+                    f"直接拿一组可复核对照来看：围绕「{(draft.title or '这个选择')[:18]}」，把方案 A 的表面收益和隐性耗时写在同一行，"
+                    "对比方案 B 的真实净得，30 秒就能看出差在哪一步。"
+                )
+                sb[idx]["screen_text"] = "具体方案 A vs B 实测对照"
             summary = f"第 {idx + 1} 镜替换为具体可核验例子"
 
         elif action == "swap_hook_3s":
@@ -705,6 +1197,189 @@ def apply_draft_rewrite(
         "version_num": next_ver_num,
         "change_summary": summary,
         "diffs": diffs,
+        "payload": new_payload,
+    }
+
+
+async def apply_draft_rewrite_smart(
+    db: Session,
+    project_id: str,
+    draft_id: str,
+    action: str,
+    segment_index: int | None = None,
+    asset_id: str | None = None,
+    manual_text: str | None = None,
+    manual_screen_text: str | None = None,
+    locked: bool | None = None,
+    force_unlock: bool = False,
+) -> dict[str, Any]:
+    """
+    Smart local director rewrite:
+    - Enforces locked-segment protection deterministically BEFORE any LLM call.
+    - When live LLM is configured and action is de_preach / concrete_example, calls `storyboard_rewrite`
+      with draft topic, persona style, and authorized assets; gracefully falls back to local rules on failure.
+    """
+    from app.services.llm import StoryboardRewriteSchema, is_live_llm_configured, run_structured_step
+
+    if action not in ("de_preach", "concrete_example") or not is_live_llm_configured(db):
+        return apply_draft_rewrite(
+            db=db,
+            project_id=project_id,
+            draft_id=draft_id,
+            action=action,
+            segment_index=segment_index,
+            asset_id=asset_id,
+            manual_text=manual_text,
+            manual_screen_text=manual_screen_text,
+            locked=locked,
+            force_unlock=force_unlock,
+        )
+
+    draft = (
+        db.query(ProductionDraft)
+        .filter(ProductionDraft.id == draft_id, ProductionDraft.project_id == project_id)
+        .first()
+    )
+    if not draft:
+        raise ValueError("草稿不存在或不属于当前项目")
+    latest = (
+        db.query(DraftVersion)
+        .filter(DraftVersion.draft_id == draft.id, DraftVersion.version_num == draft.current_version_num)
+        .first()
+    )
+    if not latest:
+        raise ValueError("找不到当前草稿版本")
+
+    old_payload = json.loads(latest.payload_json)
+    new_payload = json.loads(latest.payload_json)
+    sb: list[dict[str, Any]] = new_payload.get("storyboard", [])
+    idx = segment_index if segment_index is not None else 0
+    if not sb or idx < 0 or idx >= len(sb):
+        raise ValueError(f"分镜序号超出范围: {idx}")
+
+    # Deterministic lock protection BEFORE any LLM invocation!
+    was_locked = bool(sb[idx].get("locked", False))
+    if was_locked and not force_unlock:
+        return {
+            "conflict": True,
+            "message": f"第 {idx + 1} 镜已锁定，系统禁止静默覆盖锁定段。请先解锁该段或改选未锁定段落。",
+            "locked_segment_index": idx,
+            "version_num": draft.current_version_num,
+            "payload": old_payload,
+        }
+
+    acc = db.query(Account).filter(Account.id == draft.account_id, Account.project_id == project_id).first()
+    public_assets = (
+        db.query(Asset)
+        .filter(Asset.project_id == project_id, Asset.revoked.is_(False), Asset.visibility == "public_quotable")
+        .order_by(Asset.created_at.desc())
+        .limit(4)
+        .all()
+    )
+    instruction = (
+        "将当前分镜口播改得更干脆、口语化，去掉任何说教感与套话，保留核心信息与画面感"
+        if action == "de_preach"
+        else "把当前分镜里的抽象说法替换为贴合本期主题的具体、可核验数字或对照样例（严禁编造博主亲历，可用教学算例或已授权素材）"
+    )
+    user_prompt = json.dumps(
+        {
+            "draft_title": draft.title,
+            "platform": draft.platform,
+            "action": action,
+            "instruction": instruction,
+            "target_segment_index": idx + 1,
+            "current_segment": sb[idx],
+            "has_live_artifact": bool(old_payload.get("has_artifact", False)),
+            "forbidden_words": old_payload.get("forbidden_zones", ""),
+            "style_sliders": (
+                {
+                    "empathy": acc.style_empathy,
+                    "sharpness": acc.style_sharpness,
+                    "absurdity": acc.style_absurdity,
+                    "reflection": acc.style_reflection,
+                    "practicality": acc.style_practicality,
+                }
+                if acc
+                else {}
+            ),
+            "authorized_public_assets": [{"id": a.id, "title": a.title, "content": a.content[:140]} for a in public_assets],
+        },
+        ensure_ascii=False,
+    )
+    res = await run_structured_step(
+        db=db,
+        project_id=project_id,
+        step_name="storyboard_rewrite",
+        user_prompt=user_prompt,
+        schema_cls=StoryboardRewriteSchema,
+        local_fallback_fn=lambda: {"__fallback__": True},
+    )
+    if res["mode"] == "local_rules" or res["data"].get("__fallback__"):
+        return apply_draft_rewrite(
+            db=db,
+            project_id=project_id,
+            draft_id=draft_id,
+            action=action,
+            segment_index=segment_index,
+            asset_id=asset_id,
+            manual_text=manual_text,
+            manual_screen_text=manual_screen_text,
+            locked=locked,
+            force_unlock=force_unlock,
+        )
+
+    rewritten_spoken = strip_cliches(str(res["data"].get("spoken_text") or sb[idx]["spoken_text"]))
+    if not old_payload.get("has_artifact", False):
+        rewritten_spoken = rewritten_spoken.replace("点主页就能用", "先按这三步手算").replace("主页链接直接用", "在评论区留两个数字")
+    rewritten_screen = strip_cliches(str(res["data"].get("screen_text") or sb[idx].get("screen_text", "")))
+
+    if force_unlock and was_locked:
+        sb[idx]["locked"] = False
+    sb[idx]["spoken_text"] = rewritten_spoken
+    if rewritten_screen:
+        sb[idx]["screen_text"] = rewritten_screen
+    sb = _recalculate_timeline(sb, respect_locked=True)
+    new_payload["storyboard"] = sb
+    new_payload["audit_report"] = audit_storyboard(
+        sb,
+        sb[0]["spoken_text"],
+        forbidden_zones=new_payload.get("forbidden_zones", ""),
+        has_artifact=bool(new_payload.get("has_artifact", False)),
+    )
+
+    summary = (
+        f"第 {idx + 1} 镜 AI 去说教/删套话（{res['mode']}）"
+        if action == "de_preach"
+        else f"第 {idx + 1} 镜 AI 替换具体例子（{res['mode']}）"
+    )
+    next_ver_num = draft.current_version_num + 1
+    draft.current_version_num = next_ver_num
+    draft.updated_at = utcnow()
+    ver = DraftVersion(
+        draft_id=draft.id,
+        project_id=project_id,
+        version_num=next_ver_num,
+        change_summary=summary,
+        generation_mode=f"llm:{res['mode']}",
+        payload_json=json.dumps(new_payload, ensure_ascii=False),
+    )
+    db.add(ver)
+    db.commit()
+    db.refresh(ver)
+    return {
+        "conflict": False,
+        "draft_id": draft.id,
+        "version_num": next_ver_num,
+        "change_summary": summary,
+        "diffs": [
+            {
+                "segment_index": idx,
+                "before_text": old_payload["storyboard"][idx].get("spoken_text", ""),
+                "after_text": sb[idx]["spoken_text"],
+                "before_locked": was_locked,
+                "after_locked": bool(sb[idx].get("locked", False)),
+            }
+        ],
         "payload": new_payload,
     }
 

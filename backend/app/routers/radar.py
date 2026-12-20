@@ -31,10 +31,12 @@ from app.services.analyzer import (
     audit_supply_gap,
     evaluate_watch_subscriptions,
     ingest_audience_questions,
+    reanalyze_cluster_with_llm,
 )
 from app.services.collectors import (
     COLLECTOR_REGISTRY,
     NormalizedSignalItem,
+    enrich_clusters_with_llm,
     ensure_default_sources,
     ingest_normalized_items,
     ingest_public_webpage,
@@ -154,20 +156,25 @@ async def _run_scan_background(job_id: str, project_id: str, source_ids: list[st
                 {"index": idx, "total": len(source_ids), **res},
             )
 
-        job.status = "completed"
-        job.result_json = json.dumps({"results": results}, ensure_ascii=False)
-        job.updated_at = utcnow()
-        db.commit()
         emit_job_event(db, job_id, project_id, "done", {"results": results})
+        job = db.query(JobTask).filter(JobTask.id == job_id).first()
+        if job:
+            job.status = "completed"
+            job.result_json = json.dumps({"results": results}, ensure_ascii=False)
+            job.updated_at = utcnow()
+            db.commit()
     except Exception as exc:
         from app.models import JobTask
 
+        db.rollback()
+        err_msg = str(exc)[:300]
+        emit_job_event(db, job_id, project_id, "error", {"error": err_msg})
         job = db.query(JobTask).filter(JobTask.id == job_id).first()
         if job:
             job.status = "failed"
-            job.error_message = str(exc)[:300]
+            job.error_message = err_msg
+            job.updated_at = utcnow()
             db.commit()
-        emit_job_event(db, job_id, project_id, "error", {"error": str(exc)[:300]})
     finally:
         db.close()
 
@@ -248,6 +255,7 @@ def list_event_clusters(
                     {
                         "id": s.id,
                         "raw_title": s.raw_title,
+                        "raw_excerpt": s.raw_excerpt,
                         "platform": s.platform,
                         "source_board": s.source_board,
                         "aggregator_channel": s.aggregator_channel,
@@ -464,6 +472,14 @@ def restore_celebrity_weight(project_id: str, cluster_id: str, db: Session = Dep
     return {"id": cl.id, "celebrity_downweighted": False, "manual_locked": True}
 
 
+@router.post("/projects/{project_id}/radar/clusters/{cluster_id}/reanalyze")
+async def reanalyze_cluster_endpoint(project_id: str, cluster_id: str, db: Session = Depends(get_db)):
+    cl = db.query(EventCluster).filter(EventCluster.id == cluster_id, EventCluster.project_id == project_id).first()
+    if not cl:
+        raise HTTPException(status_code=404, detail="事件簇不存在或不属于当前项目")
+    return await reanalyze_cluster_with_llm(db, project_id, cl)
+
+
 @router.get("/projects/{project_id}/radar/signals/{signal_id}/snapshots")
 def get_signal_snapshots(project_id: str, signal_id: str, db: Session = Depends(get_db)):
     sig = db.query(RawSignalRecord).filter(RawSignalRecord.id == signal_id, RawSignalRecord.project_id == project_id).first()
@@ -498,7 +514,7 @@ def get_signal_snapshots(project_id: str, signal_id: str, db: Session = Depends(
 
 
 @router.post("/projects/{project_id}/radar/ingest/manual")
-def ingest_manual_signal(project_id: str, payload: ManualSignalIngest, db: Session = Depends(get_db)):
+async def ingest_manual_signal(project_id: str, payload: ManualSignalIngest, db: Session = Depends(get_db)):
     digest = hashlib.sha256(f"{payload.title.strip()}|{payload.content.strip()}".encode("utf-8")).hexdigest()[:16]
     item = NormalizedSignalItem(
         platform=payload.platform,
@@ -515,6 +531,8 @@ def ingest_manual_signal(project_id: str, payload: ManualSignalIngest, db: Sessi
         is_example=payload.is_example,
     )
     stats = ingest_normalized_items(db, project_id, [item])
+    if not payload.is_example:
+        await enrich_clusters_with_llm(db, project_id, stats.get("new_cluster_ids") or [], max_items=1)
     return {"ok": True, **stats}
 
 
@@ -544,7 +562,7 @@ class BatchSignalsImport(BaseModel):
 
 
 @router.post("/projects/{project_id}/radar/ingest/batch")
-def ingest_batch_signals(project_id: str, payload: BatchSignalsImport, db: Session = Depends(get_db)):
+async def ingest_batch_signals(project_id: str, payload: BatchSignalsImport, db: Session = Depends(get_db)):
     items: list[NormalizedSignalItem] = []
     now = utcnow()
     raw_content = payload.content.lstrip("\ufeff").strip()
@@ -600,6 +618,7 @@ def ingest_batch_signals(project_id: str, payload: BatchSignalsImport, db: Sessi
     if not items:
         raise HTTPException(status_code=400, detail="未解析到包含有效标题（title/标题）的线索行")
     stats = ingest_normalized_items(db, project_id, items, observed_at=now)
+    await enrich_clusters_with_llm(db, project_id, stats.get("new_cluster_ids") or [], max_items=3)
     return {"ok": True, **stats}
 
 
