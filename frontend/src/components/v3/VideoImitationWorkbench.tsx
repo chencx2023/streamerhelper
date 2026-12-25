@@ -28,6 +28,8 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useWorkspace } from '@/components/WorkspaceContext';
+import { EXAMPLE } from '@/lib/v31/types';
+import { Reference } from '@/components/v31/Reference';
 import { useCopilot } from '@/components/CopilotContext';
 import { apiFetch } from '@/lib/api';
 import {
@@ -48,6 +50,10 @@ function formatSec(sec: number): string {
 }
 
 export function VideoImitationWorkbench({ initialUrl = '' }: { initialUrl?: string }) {
+  return EXAMPLE ? <Reference formatSec={formatSec} /> : <ConnectedVideo initialUrl={initialUrl}/>;
+}
+
+function ConnectedVideo({ initialUrl }: { initialUrl: string }) {
   const router = useRouter();
   const { activeProjectId, activeAccountId, activePlatform, refreshCanvases, toast } = useWorkspace();
   const { sendMessage, bindCanvas, openCopilot } = useCopilot();

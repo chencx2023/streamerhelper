@@ -24,6 +24,8 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '@/components/WorkspaceContext';
+import { EXAMPLE } from '@/lib/v31/types';
+import { ExampleHome } from '@/components/v31/Home';
 import { AttachedRef, useCopilot } from '@/components/CopilotContext';
 import { HotspotDetailModal } from '@/components/v3/HotspotDetailModal';
 import { OnboardingAction, OnboardingModal } from '@/components/v3/OnboardingModal';
@@ -139,6 +141,10 @@ function GalleryCoverCard({
 }
 
 export default function HomePage() {
+  return EXAMPLE ? <ExampleHome /> : <ConnectedHome />;
+}
+
+function ConnectedHome() {
   const router = useRouter();
   const {
     activeProjectId,

@@ -1,0 +1,116 @@
+{
+  "id": "sample-idea",
+  "project_id": "v31-local",
+  "account_id": "lunch",
+  "version": 1,
+  "entry_kind": "idea",
+  "status": "draft",
+  "raw_input": "想拍点下班带饭的东西",
+  "constraints": {
+    "minutes": 45,
+    "framing": "hands",
+    "platform": "douyin",
+    "method": "test",
+    "materials": "手机、电饭锅、厨房"
+  },
+  "source_refs": [],
+  "follow_up": null,
+  "content": {
+    "audience": "下班自己做饭的人",
+    "scene": "晚饭后收拾厨房",
+    "angle": "清洗成本",
+    "need": "少洗几件厨具",
+    "promise": "一锅焖饭，真的只洗一个锅？",
+    "proof": "同一顿饭，按步骤清点用过的厨具，记录清洗用时。",
+    "first_shot": "俯拍水槽，手指逐一点过用过的锅碗。",
+    "observe": "评论中有多少人追问清洗步骤",
+    "materials": "手机、电饭锅、厨房、计时器",
+    "approach": "固定机位实测",
+    "result": null
+  },
+  "field_meta": {
+    "raw_input": {
+      "source": "user",
+      "locked": true
+    },
+    "content.audience": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.scene": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.angle": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.need": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.promise": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.proof": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.first_shot": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.observe": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.materials": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.approach": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.result": {
+      "source": "local_rule",
+      "locked": false
+    }
+  },
+  "preview": {
+    "input_version": 1,
+    "candidates": [
+      {
+        "id": "v1-test",
+        "constraints": {
+          "minutes": 45,
+          "framing": "hands",
+          "platform": "douyin",
+          "method": "test",
+          "materials": "手机、电饭锅、厨房"
+        },
+        "content": {
+          "audience": "下班自己做饭的人",
+          "scene": "晚饭后收拾厨房",
+          "angle": "清洗成本",
+          "need": "少洗几件厨具",
+          "promise": "一锅焖饭，真的只洗一个锅？",
+          "proof": "同一顿饭，按步骤清点用过的厨具，记录清洗用时。",
+          "first_shot": "俯拍水槽，手指逐一点过用过的锅碗。",
+          "observe": "评论中有多少人追问清洗步骤",
+          "materials": "手机、电饭锅、厨房、计时器",
+          "approach": "固定机位实测",
+          "result": null
+        },
+        "shots": [
+          "俯拍水槽，手指逐一点过用过的锅碗。",
+          "回看备菜和焖饭用过的器具。",
+          "逐件清点，记录清洗用时。"
+        ]
+      }
+    ]
+  },
+  "selected_candidate_id": "v1-test",
+  "confirmation": null
+}

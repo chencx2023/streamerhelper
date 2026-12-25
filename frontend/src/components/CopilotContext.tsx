@@ -1,5 +1,7 @@
 'use client';
 
+import { EXAMPLE } from '@/lib/v31/types';
+
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
@@ -282,6 +284,7 @@ export function CopilotProvider({ children }: { children: React.ReactNode }) {
 
   const sendMessage = useCallback(
     async (rawText: string, options?: SendMessageOptions) => {
+      if (EXAMPLE) return;
       const trimmed = rawText.trim();
       if (!trimmed || !activeProjectId) return;
       if (streaming) {

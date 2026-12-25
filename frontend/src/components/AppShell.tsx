@@ -22,6 +22,8 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '@/components/WorkspaceContext';
+import { EXAMPLE } from '@/lib/v31/types';
+import { ExampleNavigation } from '@/components/v31/Navigation';
 import { useCopilot } from '@/components/CopilotContext';
 import { CreatorProfileDrawer } from '@/components/v3/CreatorProfileDrawer';
 import { SettingsModal } from '@/components/v3/SettingsModal';
@@ -56,6 +58,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     isOpen: copilotOpen,
     openCopilot,
+    closeCopilot,
     graphId: activeGraphId,
     loadCanvasSession,
     startNewChat,
@@ -78,6 +81,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Auto-open right AI copilot & give maximum viewport width when entering /canvas
   const isCanvasRoute = pathname === '/canvas';
+  useEffect(() => {
+    if (!EXAMPLE) return;
+    const wide = window.matchMedia('(min-width: 1180px)');
+    const sync = () => { if (!wide.matches) closeCopilot(); };
+    wide.addEventListener('change', sync);
+    return () => wide.removeEventListener('change', sync);
+  }, [closeCopilot]);
+
   useEffect(() => {
     if (isCanvasRoute) {
       openCopilot();
@@ -370,6 +381,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
     );
   };
+
+  if (EXAMPLE) return <div className="v31 flex overflow-hidden">
+    <div className="flex flex-col flex-1 min-w-0">
+      <ExampleNavigation dark={dark} toggleTheme={toggleTheme}/>
+      <main className="v-main flex-1 min-h-0 overflow-y-auto">{children}</main>
+    </div>
+    <AiCopilotSidebar />
+  </div>;
 
   return (
     <div className="h-screen w-full flex overflow-hidden text-foreground bg-background">

@@ -18,6 +18,7 @@ venv/
 # Node / Next.js / Playwright / DSH
 frontend/node_modules/
 frontend/.next/
+frontend/.next-example/
 frontend/out/
 frontend/tsconfig.tsbuildinfo
 frontend/test-results/

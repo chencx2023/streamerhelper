@@ -1,3 +1,5 @@
+import { EXAMPLE } from './v31/types';
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -7,6 +9,7 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+  if (EXAMPLE) throw new ApiError(403, '示例模式不能访问业务接口');
   const headers: Record<string, string> = {
     ...(init?.headers as Record<string, string> | undefined),
   };

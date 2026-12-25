@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { useCopilot, CopilotMessage, CopilotToolCall } from '@/components/CopilotContext';
 import { useWorkspace } from '@/components/WorkspaceContext';
+import { EXAMPLE } from '@/lib/v31/types';
+import { ExampleAssistant } from '../v31/Navigation';
 import {
   PLATFORM_OPTIONS,
   SKILL_DISPLAY_META,
@@ -243,6 +245,10 @@ function MessageItem({ msg }: { msg: CopilotMessage }) {
 }
 
 export function AiCopilotSidebar() {
+  return EXAMPLE ? <ExampleAssistant /> : <ConnectedSidebar />;
+}
+
+function ConnectedSidebar() {
   const {
     isOpen,
     closeCopilot,

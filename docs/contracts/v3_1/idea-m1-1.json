@@ -1,0 +1,202 @@
+{
+  "id": "sample-m1-1",
+  "project_id": "v31-local",
+  "account_id": "lunch",
+  "entry_kind": "idea",
+  "decision": {
+    "direction": "count",
+    "rationale": "",
+    "original_question": "一锅焖饭，真的只洗一个锅？"
+  },
+  "raw_input": "想拍点下班带饭的东西",
+  "source_refs": [],
+  "follow_up": null,
+  "version": 1,
+  "status": "draft",
+  "constraints": {
+    "minutes": 45,
+    "framing": "hands",
+    "method": "test",
+    "platform": "douyin",
+    "materials": "手机、电饭锅、厨房"
+  },
+  "content": {
+    "audience": "下班自己做饭的人",
+    "scene": "下班后做一顿带饭的晚餐",
+    "angle": "清洗成本",
+    "need": "想少收拾，又怕省了做饭步骤却多洗一堆碗",
+    "promise": "一锅焖饭，真的只洗一个锅？",
+    "proof": "从备菜到饭后，每用一件就留下。清洗时逐件移出，锅、碗和工具都计入。",
+    "first_shot": "俯拍饭后水槽，手指依次划过锅碗。",
+    "opening_line": "一锅饭，真只洗一个锅？",
+    "on_set": "先拍空案板，再放下菜刀和第一根胡萝卜。",
+    "materials": "手机、电饭锅、案板、刀、食材、水槽",
+    "approach": "竖屏 · 只拍手 · 悬念实测",
+    "observe": "有没有人追问漏算了哪件工具",
+    "result": null
+  },
+  "field_meta": {
+    "raw_input": {
+      "source": "user",
+      "locked": true
+    },
+    "content.promise": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.proof": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.first_shot": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.angle": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.audience": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.scene": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.need": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.materials": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.approach": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.observe": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.opening_line": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "content.on_set": {
+      "source": "local_rule",
+      "locked": false
+    },
+    "constraints.minutes": {
+      "source": "user",
+      "locked": true
+    },
+    "constraints.framing": {
+      "source": "user",
+      "locked": true
+    },
+    "constraints.method": {
+      "source": "user",
+      "locked": true
+    },
+    "constraints.platform": {
+      "source": "user",
+      "locked": true
+    },
+    "constraints.materials": {
+      "source": "user",
+      "locked": true
+    }
+  },
+  "preview": {
+    "input_version": 1,
+    "candidates": [
+      {
+        "id": "v1-count-test",
+        "constraints": {
+          "minutes": 45,
+          "framing": "hands",
+          "method": "test",
+          "platform": "douyin",
+          "materials": "手机、电饭锅、厨房"
+        },
+        "content": {
+          "audience": "下班自己做饭的人",
+          "scene": "下班后做一顿带饭的晚餐",
+          "angle": "清洗成本",
+          "need": "想少收拾，又怕省了做饭步骤却多洗一堆碗",
+          "promise": "一锅焖饭，真的只洗一个锅？",
+          "proof": "从备菜到饭后，每用一件就留下。清洗时逐件移出，锅、碗和工具都计入。",
+          "first_shot": "俯拍饭后水槽，手指依次划过锅碗。",
+          "opening_line": "一锅饭，真只洗一个锅？",
+          "on_set": "先拍空案板，再放下菜刀和第一根胡萝卜。",
+          "materials": "手机、电饭锅、案板、刀、食材、水槽",
+          "approach": "竖屏 · 只拍手 · 悬念实测",
+          "observe": "有没有人追问漏算了哪件工具",
+          "result": null
+        },
+        "scope": "备菜到饭后",
+        "result_prompt": "本次需要清洗 __ 件厨具和餐具",
+        "storyboard": [
+          {
+            "id": "frame-0",
+            "tile": 16,
+            "capture_order": 3,
+            "film_seconds": 3,
+            "name": "亮出水槽",
+            "camera": "水槽侧上方，斜俯拍全景",
+            "action": "俯拍饭后水槽，手指依次划过锅碗。",
+            "line": "一锅饭，真只洗一个锅？",
+            "evidence": "同一顿饭用过的所有器具",
+            "done": "清洗前拍全水槽，保留三秒"
+          },
+          {
+            "id": "frame-1",
+            "tile": 18,
+            "capture_order": 1,
+            "film_seconds": 5,
+            "name": "从空案板开始",
+            "camera": "手机固定在台面上方，垂直俯拍",
+            "action": "先拍空案板，再放下菜刀和第一根胡萝卜。",
+            "line": "先把备菜用过的都留下。",
+            "evidence": "空台面和第一件工具同框",
+            "done": "从空板到第一刀连续拍全"
+          },
+          {
+            "id": "frame-2",
+            "tile": 15,
+            "capture_order": 2,
+            "film_seconds": 5,
+            "name": "盛出焖饭",
+            "camera": "手机靠墙固定，侧面近景",
+            "action": "从开盖拍到盛饭，把饭勺和碗留在画面里。",
+            "line": "内胆之外，还有盛饭用的。",
+            "evidence": "内胆、饭勺和实际用过的碗",
+            "done": "盛饭没有跳切，器具都看得清"
+          },
+          {
+            "id": "frame-3",
+            "tile": 3,
+            "capture_order": 4,
+            "film_seconds": 6,
+            "name": "逐件清点",
+            "camera": "水槽侧上方，斜俯拍全景",
+            "action": "洗好一件移出一件，最后再把件数写上去。",
+            "line": "这顿饭，一共要洗 __ 件。",
+            "evidence": "整段清点原片，每件只算一次",
+            "done": "能逐件复核，件数和台面一致"
+          }
+        ],
+        "shots": [
+          "俯拍饭后水槽，手指依次划过锅碗。",
+          "先拍空案板，再放下菜刀和第一根胡萝卜。",
+          "从开盖拍到盛饭，把饭勺和碗留在画面里。",
+          "洗好一件移出一件，最后再把件数写上去。"
+        ]
+      }
+    ]
+  },
+  "selected_candidate_id": "v1-count-test",
+  "confirmation": null
+}

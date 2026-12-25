@@ -2,6 +2,9 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
+import { EXAMPLE, PROJECT } from '@/lib/v31/types';
+import { exampleAccounts, exampleProject } from '@/lib/v31/samples';
+import { accountKey } from '@/lib/v31/local';
 import {
   AgentHealthInfo,
   AgentSkillItem,
@@ -135,12 +138,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const setActivePlatform = useCallback((p: PlatformCode) => {
     setActivePlatformState(p);
+    if (EXAMPLE) return;
     if (typeof window !== 'undefined') {
       window.localStorage.setItem('ks_active_platform', p);
     }
   }, []);
 
   useEffect(() => {
+    if (EXAMPLE) return;
     if (typeof window !== 'undefined') {
       const saved = window.localStorage.getItem('ks_active_platform') as PlatformCode | null;
       if (saved === 'douyin' || saved === 'xiaohongshu' || saved === 'bilibili') {
@@ -151,6 +156,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const refreshCanvases = useCallback(
     async (pidOverride?: string) => {
+      if (EXAMPLE) return;
       const pid = pidOverride ?? activeProjectId;
       if (!pid) {
         setCanvases([]);
@@ -168,6 +174,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const refreshCreatorMemory = useCallback(
     async (pidOverride?: string, accOverride?: string) => {
+      if (EXAMPLE) return;
       const pid = pidOverride ?? activeProjectId;
       const aid = accOverride ?? activeAccountId;
       if (!pid) {
@@ -221,6 +228,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const refreshWorkspace = useCallback(async () => {
     setLoadingContext(true);
     try {
+      if (EXAMPLE) {
+        setProjects([exampleProject]);
+        setActiveProjectIdState(PROJECT);
+        setAccounts(exampleAccounts);
+        setActiveAccountIdState(exampleAccounts[0].id);
+        const saved = window.localStorage.getItem(accountKey);
+        if (saved && exampleAccounts.some(a => a.id === saved)) setActiveAccountIdState(saved);
+        return;
+      }
       const [projs, health, agHealth, skillResp] = await Promise.all([
         apiFetch<ProjectItem[]>('/api/projects'),
         apiFetch<{ offline_mode: boolean; llm_status?: LlmStatusInfo }>('/api/health'),
@@ -256,6 +272,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const setActiveProjectId = useCallback(
     (id: string) => {
+      if (EXAMPLE) return;
       setActiveProjectIdState(id);
       if (typeof window !== 'undefined') {
         window.localStorage.setItem('ks_active_project', id);
@@ -267,6 +284,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const setActiveAccountId = useCallback(
     (id: string) => {
+      if (EXAMPLE) {
+        if (!exampleAccounts.some(a => a.id === id)) return;
+        window.localStorage.setItem(accountKey, id);
+        setActiveAccountIdState(id);
+        return;
+      }
       setActiveAccountIdState(id);
       if (typeof window !== 'undefined' && activeProjectId) {
         window.localStorage.setItem(`ks_acc_${activeProjectId}`, id);

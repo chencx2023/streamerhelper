@@ -14,6 +14,8 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useWorkspace } from '@/components/WorkspaceContext';
+import { EXAMPLE } from '@/lib/v31/types';
+import { ExampleDiscover } from '@/components/v31/Discover';
 import { useCopilot } from '@/components/CopilotContext';
 import { HotspotDetailModal } from '@/components/v3/HotspotDetailModal';
 import { VideoImitationWorkbench } from '@/components/v3/VideoImitationWorkbench';
@@ -395,7 +397,7 @@ export default function DiscoverPage() {
         </div>
       }
     >
-      <DiscoverPageInner />
+      {EXAMPLE ? <ExampleDiscover /> : <DiscoverPageInner />}
     </Suspense>
   );
 }
